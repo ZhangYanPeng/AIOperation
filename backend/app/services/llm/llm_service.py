@@ -1,0 +1,366 @@
+"""
+大模型服务抽象层
+提供统一的LLM接口
+"""
+from abc import ABC, abstractmethod
+from typing import Dict, List, Optional, AsyncGenerator, Any
+from enum import Enum
+from app.services.llm.ollama_client import get_ollama_client
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class ModelType(str, Enum):
+    """模型类型枚举"""
+    QWEN2 = "qwen2:7b"
+    LLAMA3 = "llama3:8b"
+    CHATGLM3 = "chatglm3:6b"
+    CODELLAMA = "codellama:7b"
+
+
+class LLMProvider(ABC):
+    """LLM提供者抽象基类"""
+    
+    @abstractmethod
+    async def generate(
+        self,
+        prompt: str,
+        model: Optional[str] = None,
+        **kwargs
+    ) -> str:
+        """生成文本"""
+        pass
+    
+    @abstractmethod
+    async def chat(
+        self,
+        messages: List[Dict[str, str]],
+        model: Optional[str] = None,
+        **kwargs
+    ) -> str:
+        """对话生成"""
+        pass
+    
+    @abstractmethod
+    async def stream_generate(
+        self,
+        prompt: str,
+        model: Optional[str] = None,
+        **kwargs
+    ) -> AsyncGenerator[str, None]:
+        """流式生成"""
+        pass
+    
+    @abstractmethod
+    async def stream_chat(
+        self,
+        messages: List[Dict[str, str]],
+        model: Optional[str] = None,
+        **kwargs
+    ) -> AsyncGenerator[str, None]:
+        """流式对话"""
+        pass
+
+
+class OllamaProvider(LLMProvider):
+    """Ollama提供者实现"""
+    
+    def __init__(self):
+        self.client = None
+    
+    async def _get_client(self):
+        """获取客户端"""
+        if self.client is None:
+            self.client = await get_ollama_client()
+        return self.client
+    
+    async def generate(
+        self,
+        prompt: str,
+        model: Optional[str] = None,
+        system: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None,
+        **kwargs
+    ) -> str:
+        """生成文本"""
+        client = await self._get_client()
+        
+        try:
+            result = await client.generate(
+                prompt=prompt,
+                model=model,
+                system=system,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                stream=False,
+                **kwargs
+            )
+            return result.get("response", "")
+        except Exception as e:
+            logger.error("Ollama generate failed", error=str(e))
+            raise
+    
+    async def chat(
+        self,
+        messages: List[Dict[str, str]],
+        model: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None,
+        **kwargs
+    ) -> str:
+        """对话生成"""
+        client = await self._get_client()
+        
+        try:
+            result = await client.chat(
+                messages=messages,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                stream=False,
+                **kwargs
+            )
+            message = result.get("message", {})
+            return message.get("content", "")
+        except Exception as e:
+            logger.error("Ollama chat failed", error=str(e))
+            raise
+    
+    async def stream_generate(
+        self,
+        prompt: str,
+        model: Optional[str] = None,
+        system: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None,
+        **kwargs
+    ) -> AsyncGenerator[str, None]:
+        """流式生成"""
+        client = await self._get_client()
+        
+        try:
+            result = await client.generate(
+                prompt=prompt,
+                model=model,
+                system=system,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                stream=True,
+                **kwargs
+            )
+            async for chunk in result["response"]:
+                yield chunk
+        except Exception as e:
+            logger.error("Ollama stream generate failed", error=str(e))
+            raise
+    
+    async def stream_chat(
+        self,
+        messages: List[Dict[str, str]],
+        model: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None,
+        **kwargs
+    ) -> AsyncGenerator[str, None]:
+        """流式对话"""
+        client = await self._get_client()
+        
+        try:
+            result = await client.chat(
+                messages=messages,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                stream=True,
+                **kwargs
+            )
+            async for message in result["response"]:
+                content = message.get("content", "")
+                if content:
+                    yield content
+        except Exception as e:
+            logger.error("Ollama stream chat failed", error=str(e))
+            raise
+
+
+class LLMService:
+    """统一的LLM服务"""
+    
+    def __init__(self, provider: Optional[LLMProvider] = None):
+        self.provider = provider or OllamaProvider()
+    
+    async def diagnose_problem(
+        self,
+        problem_description: str,
+        context: Optional[Dict[str, Any]] = None,
+        model: Optional[str] = None
+    ) -> str:
+        """诊断问题"""
+        system_prompt = """你是一个专业的运维工程师，擅长诊断和解决各种系统问题。
+请根据用户描述的问题，提供详细的分析和解决方案。
+你的回答应该包括：
+1. 问题分析
+2. 可能的原因
+3. 排查步骤
+4. 解决方案
+5. 预防措施
+
+请用中文回答，语言要专业且易懂。"""
+        
+        if context:
+            context_str = "\n".join([f"{k}: {v}" for k, v in context.items()])
+            prompt = f"系统上下文信息：\n{context_str}\n\n问题描述：{problem_description}"
+        else:
+            prompt = f"问题描述：{problem_description}"
+        
+        return await self.provider.generate(
+            prompt=prompt,
+            system=system_prompt,
+            model=model or ModelType.QWEN2,
+            temperature=0.7,
+            max_tokens=2000
+        )
+    
+    async def stream_diagnose_problem(
+        self,
+        problem_description: str,
+        context: Optional[Dict[str, Any]] = None,
+        model: Optional[str] = None
+    ) -> AsyncGenerator[str, None]:
+        """流式诊断问题"""
+        system_prompt = """你是一个专业的运维工程师，擅长诊断和解决各种系统问题。
+请根据用户描述的问题，提供详细的分析和解决方案。
+你的回答应该包括：
+1. 问题分析
+2. 可能的原因
+3. 排查步骤
+4. 解决方案
+5. 预防措施
+
+请用中文回答，语言要专业且易懂。"""
+        
+        if context:
+            context_str = "\n".join([f"{k}: {v}" for k, v in context.items()])
+            prompt = f"系统上下文信息：\n{context_str}\n\n问题描述：{problem_description}"
+        else:
+            prompt = f"问题描述：{problem_description}"
+        
+        async for chunk in self.provider.stream_generate(
+            prompt=prompt,
+            system=system_prompt,
+            model=model or ModelType.QWEN2,
+            temperature=0.7,
+            max_tokens=2000
+        ):
+            yield chunk
+    
+    async def analyze_execution_result(
+        self,
+        command: str,
+        output: str,
+        error: Optional[str] = None,
+        model: Optional[str] = None
+    ) -> str:
+        """分析执行结果"""
+        system_prompt = """你是一个专业的运维工程师，擅长分析命令执行结果。
+请根据提供的命令、输出和错误信息，提供详细的分析。
+你的回答应该包括：
+1. 结果解读
+2. 关键信息提取
+3. 潜在问题识别
+4. 后续建议
+
+请用中文回答，语言要专业且易懂。"""
+        
+        prompt = f"执行命令：{command}\n\n执行输出：\n{output}"
+        if error:
+            prompt += f"\n\n错误信息：\n{error}"
+        
+        return await self.provider.generate(
+            prompt=prompt,
+            system=system_prompt,
+            model=model or ModelType.QWEN2,
+            temperature=0.3,
+            max_tokens=1500
+        )
+    
+    async def generate_execution_steps(
+        self,
+        problem_analysis: str,
+        model: Optional[str] = None
+    ) -> List[Dict[str, str]]:
+        """生成执行步骤"""
+        system_prompt = """你是一个专业的运维工程师，需要根据问题分析生成具体的执行步骤。
+请以JSON格式输出步骤列表，每个步骤包含：
+- description: 步骤描述
+- command: 要执行的命令（如果有）
+- type: 步骤类型（check/command/analysis）
+
+示例格式：
+[
+    {
+        "description": "检查系统负载",
+        "command": "top -n 1",
+        "type": "check"
+    }
+]"""
+        
+        prompt = f"问题分析：\n{problem_analysis}\n\n请生成相应的执行步骤："
+        
+        result = await self.provider.generate(
+            prompt=prompt,
+            system=system_prompt,
+            model=model or ModelType.QWEN2,
+            temperature=0.3,
+            max_tokens=1000
+        )
+        
+        try:
+            import json
+            steps = json.loads(result)
+            return steps if isinstance(steps, list) else []
+        except:
+            # 解析失败，返回空列表
+            logger.warning("Failed to parse execution steps", result=result)
+            return []
+    
+    async def chat_with_context(
+        self,
+        messages: List[Dict[str, str]],
+        model: Optional[str] = None
+    ) -> str:
+        """带上下文的对话"""
+        return await self.provider.chat(
+            messages=messages,
+            model=model or ModelType.QWEN2,
+            temperature=0.7,
+            max_tokens=2000
+        )
+    
+    async def stream_chat_with_context(
+        self,
+        messages: List[Dict[str, str]],
+        model: Optional[str] = None
+    ) -> AsyncGenerator[str, None]:
+        """流式带上下文的对话"""
+        async for chunk in self.provider.stream_chat(
+            messages=messages,
+            model=model or ModelType.QWEN2,
+            temperature=0.7,
+            max_tokens=2000
+        ):
+            yield chunk
+
+
+# 全局LLM服务实例
+_llm_service: Optional[LLMService] = None
+
+
+def get_llm_service() -> LLMService:
+    """获取LLM服务实例"""
+    global _llm_service
+    if _llm_service is None:
+        _llm_service = LLMService()
+    return _llm_service

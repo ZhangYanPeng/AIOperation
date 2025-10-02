@@ -1,0 +1,293 @@
+"""
+诊断智能体
+主要负责问题分析和诊断逻辑
+"""
+from typing import Dict, List, Any, Optional
+from agents.base_agent import BaseAgent, AgentRole, AgentMessage, AgentTask
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class DiagnosisAgent(BaseAgent):
+    """诊断智能体"""
+    
+    def __init__(self):
+        super().__init__(
+            agent_id="diagnosis_agent",
+            role=AgentRole.DIAGNOSIS,
+            name="诊断专家",
+            description="专业的运维问题诊断专家，擅长分析各种系统问题"
+        )
+    
+    async def process_message(self, message: AgentMessage) -> AgentMessage:
+        """处理消息"""
+        await self.receive_message(message)
+        
+        if message.message_type == "diagnosis_request":
+            # 处理诊断请求
+            return await self._handle_diagnosis_request(message)
+        elif message.message_type == "feedback":
+            # 处理反馈信息
+            return await self._handle_feedback(message)
+        else:
+            # 默认响应
+            response_content = "收到消息，正在处理中..."
+            return await self.send_message(
+                receiver=message.sender,
+                content=response_content,
+                message_type="response"
+            )
+    
+    async def execute_task(self, task: AgentTask) -> Dict[str, Any]:
+        """执行任务"""
+        task_name = task.name
+        input_data = task.input_data
+        
+        if task_name == "diagnose_problem":
+            return await self._diagnose_problem(input_data)
+        elif task_name == "analyze_symptoms":
+            return await self._analyze_symptoms(input_data)
+        elif task_name == "generate_solution":
+            return await self._generate_solution(input_data)
+        else:
+            raise ValueError(f"Unknown task: {task_name}")
+    
+    async def _handle_diagnosis_request(self, message: AgentMessage) -> AgentMessage:
+        """处理诊断请求"""
+        content = message.content
+        metadata = message.metadata
+        
+        # 提取问题描述和上下文
+        problem_description = metadata.get("problem_description", content)
+        context = metadata.get("context", {})
+        
+        # 进行问题诊断
+        diagnosis_result = await self.llm_service.diagnose_problem(
+            problem_description=problem_description,
+            context=context
+        )
+        
+        # 生成执行步骤
+        execution_steps = await self.llm_service.generate_execution_steps(
+            problem_analysis=diagnosis_result
+        )
+        
+        response_content = diagnosis_result
+        response_metadata = {
+            "diagnosis_result": diagnosis_result,
+            "execution_steps": execution_steps,
+            "confidence": 0.8  # 可以根据实际情况计算置信度
+        }
+        
+        return await self.send_message(
+            receiver=message.sender,
+            content=response_content,
+            message_type="diagnosis_response",
+            metadata=response_metadata
+        )
+    
+    async def _handle_feedback(self, message: AgentMessage) -> AgentMessage:
+        """处理反馈信息"""
+        feedback_data = message.metadata.get("feedback", {})
+        execution_result = feedback_data.get("execution_result")
+        
+        if execution_result:
+            # 分析执行结果
+            analysis = await self.llm_service.analyze_execution_result(
+                command=execution_result.get("command", ""),
+                output=execution_result.get("output", ""),
+                error=execution_result.get("error")
+            )
+            
+            response_content = f"执行结果分析：\n{analysis}"
+            response_metadata = {
+                "analysis": analysis,
+                "feedback_processed": True
+            }
+        else:
+            response_content = "已收到反馈信息，继续诊断中..."
+            response_metadata = {"feedback_processed": True}
+        
+        return await self.send_message(
+            receiver=message.sender,
+            content=response_content,
+            message_type="feedback_response",
+            metadata=response_metadata
+        )
+    
+    async def _diagnose_problem(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
+        """诊断问题"""
+        problem_description = input_data.get("problem_description", "")
+        context = input_data.get("context", {})
+        
+        # 进行详细诊断
+        diagnosis = await self.llm_service.diagnose_problem(
+            problem_description=problem_description,
+            context=context
+        )
+        
+        # 生成可能的原因列表
+        possible_causes = await self._extract_possible_causes(diagnosis)
+        
+        # 生成排查步骤
+        investigation_steps = await self.llm_service.generate_execution_steps(diagnosis)
+        
+        return {
+            "diagnosis": diagnosis,
+            "possible_causes": possible_causes,
+            "investigation_steps": investigation_steps,
+            "confidence_score": 0.8,
+            "estimated_resolution_time": "30-60分钟"
+        }
+    
+    async def _analyze_symptoms(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
+        """分析症状"""
+        symptoms = input_data.get("symptoms", [])
+        system_info = input_data.get("system_info", {})
+        
+        symptoms_text = "\n".join([f"- {symptom}" for symptom in symptoms])
+        system_text = "\n".join([f"{k}: {v}" for k, v in system_info.items()])
+        
+        analysis_prompt = f"""
+        系统信息：
+        {system_text}
+        
+        观察到的症状：
+        {symptoms_text}
+        
+        请分析这些症状可能指向的问题类型和严重程度。
+        """
+        
+        analysis = await self.llm_service.provider.generate(
+            prompt=analysis_prompt,
+            system="你是一个专业的运维诊断专家，擅长从症状分析问题。",
+            temperature=0.3
+        )
+        
+        return {
+            "symptom_analysis": analysis,
+            "severity_level": self._assess_severity(symptoms),
+            "problem_category": self._categorize_problem(symptoms)
+        }
+    
+    async def _generate_solution(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
+        """生成解决方案"""
+        problem_analysis = input_data.get("problem_analysis", "")
+        execution_results = input_data.get("execution_results", [])
+        
+        # 综合分析所有信息
+        solution_prompt = f"""
+        问题分析：
+        {problem_analysis}
+        
+        执行结果：
+        {self._format_execution_results(execution_results)}
+        
+        请提供具体的解决方案和实施步骤。
+        """
+        
+        solution = await self.llm_service.provider.generate(
+            prompt=solution_prompt,
+            system="你是一个专业的运维专家，需要提供具体可行的解决方案。",
+            temperature=0.5
+        )
+        
+        return {
+            "solution": solution,
+            "implementation_steps": await self._extract_implementation_steps(solution),
+            "risk_assessment": await self._assess_solution_risk(solution),
+            "rollback_plan": await self._generate_rollback_plan(solution)
+        }
+    
+    async def _extract_possible_causes(self, diagnosis: str) -> List[str]:
+        """从诊断结果中提取可能原因"""
+        # 简单实现，实际可以使用更复杂的NLP技术
+        causes = []
+        lines = diagnosis.split('\n')
+        
+        for line in lines:
+            if any(keyword in line for keyword in ['原因', '可能', '导致', '由于']):
+                causes.append(line.strip())
+        
+        return causes[:5]  # 返回前5个可能原因
+    
+    def _assess_severity(self, symptoms: List[str]) -> str:
+        """评估严重程度"""
+        high_severity_keywords = ['宕机', '无法访问', '数据丢失', '严重错误']
+        medium_severity_keywords = ['缓慢', '偶尔', '轻微', '警告']
+        
+        for symptom in symptoms:
+            if any(keyword in symptom for keyword in high_severity_keywords):
+                return "高"
+            elif any(keyword in symptom for keyword in medium_severity_keywords):
+                return "中"
+        
+        return "低"
+    
+    def _categorize_problem(self, symptoms: List[str]) -> str:
+        """问题分类"""
+        categories = {
+            "性能": ["缓慢", "延迟", "负载", "CPU", "内存"],
+            "网络": ["连接", "超时", "网络", "ping", "DNS"],
+            "存储": ["磁盘", "空间", "IO", "读写", "存储"],
+            "服务": ["服务", "进程", "端口", "启动", "停止"]
+        }
+        
+        for category, keywords in categories.items():
+            for symptom in symptoms:
+                if any(keyword in symptom for keyword in keywords):
+                    return category
+        
+        return "其他"
+    
+    def _format_execution_results(self, results: List[Dict]) -> str:
+        """格式化执行结果"""
+        formatted = []
+        for result in results:
+            command = result.get("command", "")
+            output = result.get("output", "")
+            formatted.append(f"命令: {command}\n输出: {output}\n")
+        
+        return "\n".join(formatted)
+    
+    async def _extract_implementation_steps(self, solution: str) -> List[str]:
+        """提取实施步骤"""
+        # 简单实现，提取包含数字或步骤关键词的行
+        steps = []
+        lines = solution.split('\n')
+        
+        for line in lines:
+            if any(keyword in line for keyword in ['步骤', '1.', '2.', '3.', '首先', '然后', '最后']):
+                steps.append(line.strip())
+        
+        return steps
+    
+    async def _assess_solution_risk(self, solution: str) -> str:
+        """评估解决方案风险"""
+        high_risk_keywords = ['重启', '删除', '格式化', '停止服务']
+        medium_risk_keywords = ['修改配置', '更新', '升级']
+        
+        if any(keyword in solution for keyword in high_risk_keywords):
+            return "高风险"
+        elif any(keyword in solution for keyword in medium_risk_keywords):
+            return "中等风险"
+        else:
+            return "低风险"
+    
+    async def _generate_rollback_plan(self, solution: str) -> str:
+        """生成回退方案"""
+        rollback_prompt = f"""
+        基于以下解决方案，请生成相应的回退方案：
+        {solution}
+        
+        回退方案应该能够在解决方案出现问题时，快速恢复到原始状态。
+        """
+        
+        rollback = await self.llm_service.provider.generate(
+            prompt=rollback_prompt,
+            system="你需要为运维操作提供安全的回退方案。",
+            temperature=0.3
+        )
+        
+        return rollback
