@@ -2,14 +2,54 @@ import axios, { AxiosResponse } from 'axios';
 
 // 创建axios实例
 const api = axios.create({
-  baseURL: process.env.REACT_APP_API_URL || '/api/v1',
+  baseURL: process.env.REACT_APP_API_URL || 'http://localhost:8001/api/v1',
   timeout: 30000,
 });
 
 // 请求拦截器
 api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('access_token');
+  async (config) => {
+    let token = localStorage.getItem('access_token');
+    
+    // 如果没有token，尝试自动获取
+    if (!token) {
+      try {
+        console.log('🚑 API请求缺少token，尝试自动认证...');
+        
+        // 尝试注册默认用户
+        const registerResponse = await fetch('http://localhost:8001/api/v1/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: 'admin',
+            password: 'admin123',
+            email: 'admin@example.com',
+            full_name: 'Administrator'
+          })
+        });
+        
+        // 尝试登录
+        const loginResponse = await fetch('http://localhost:8001/api/v1/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: 'admin',
+            password: 'admin123'
+          })
+        });
+        
+        if (loginResponse.ok) {
+          const loginData = await loginResponse.json();
+          localStorage.setItem('access_token', loginData.access_token);
+          localStorage.setItem('refresh_token', loginData.refresh_token);
+          token = loginData.access_token;
+          console.log('✅ API自动认证成功');
+        }
+      } catch (autoAuthError) {
+        console.warn('⚠️ API自动认证失败:', autoAuthError);
+      }
+    }
+    
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }

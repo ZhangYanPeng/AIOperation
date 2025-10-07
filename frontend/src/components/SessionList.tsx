@@ -41,15 +41,27 @@ const SessionList: React.FC<SessionListProps> = ({
   };
 
   const handleCreateSession = async () => {
-    if (!problemDescription.trim()) {
+    const trimmedDescription = problemDescription.trim();
+    
+    if (!trimmedDescription) {
       message.error('请描述您遇到的问题');
+      return;
+    }
+    
+    if (trimmedDescription.length < 10) {
+      message.error('问题描述至少需要10个字符，请描述得更详细一些');
+      return;
+    }
+    
+    if (trimmedDescription.length > 2000) {
+      message.error('问题描述不能超过2000个字符');
       return;
     }
 
     setCreating(true);
     try {
       const request: CreateSessionRequest = {
-        problem_description: problemDescription.trim(),
+        problem_description: trimmedDescription,
         initial_context: {
           created_from: 'web_interface',
           timestamp: new Date().toISOString()
@@ -67,8 +79,27 @@ const SessionList: React.FC<SessionListProps> = ({
       setShowNewSession(false);
       message.success('会话创建成功');
     } catch (error: any) {
-      const errorMessage = error.response?.data?.message || '创建会话失败';
-      message.error(errorMessage);
+      console.error('❌ 创建会话失败:', error);
+      
+      // 处理422验证错误
+      if (error.response?.status === 422) {
+        const detail = error.response?.data?.detail;
+        if (Array.isArray(detail) && detail.length > 0) {
+          const firstError = detail[0];
+          if (firstError.type === 'string_too_short' && firstError.loc?.includes('problem_description')) {
+            message.error(`问题描述太短，至少需要${firstError.ctx?.min_length || 10}个字符`);
+          } else if (firstError.type === 'string_too_long' && firstError.loc?.includes('problem_description')) {
+            message.error(`问题描述太长，最多${firstError.ctx?.max_length || 2000}个字符`);
+          } else {
+            message.error(`输入验证失败: ${firstError.msg || '请检查输入内容'}`);
+          }
+        } else {
+          message.error('请检查输入内容是否符合要求');
+        }
+      } else {
+        const errorMessage = error.response?.data?.detail || error.response?.data?.message || '创建会话失败';
+        message.error(errorMessage);
+      }
     } finally {
       setCreating(false);
     }
@@ -143,18 +174,41 @@ const SessionList: React.FC<SessionListProps> = ({
             </Button>
           }
         >
+          <div style={{ marginBottom: 8 }}>
+            <div style={{ 
+              display: 'flex', 
+              justifyContent: 'space-between', 
+              alignItems: 'center',
+              marginBottom: 4,
+              fontSize: 12,
+              color: '#666'
+            }}>
+              <span>请详细描述您遇到的问题（至封10个字符）</span>
+              <span style={{ 
+                color: problemDescription.length < 10 ? '#ff4d4f' : 
+                       problemDescription.length > 2000 ? '#ff4d4f' : '#52c41a'
+              }}>
+                {problemDescription.length}/2000
+              </span>
+            </div>
+          </div>
           <TextArea
-            placeholder="请详细描述您遇到的问题..."
+            placeholder="例如：服务器CPU使用率过高，响应时间超过10秒..."
             value={problemDescription}
             onChange={(e) => setProblemDescription(e.target.value)}
             rows={4}
-            style={{ marginBottom: 12 }}
+            style={{ 
+              marginBottom: 12,
+              borderColor: problemDescription.length > 0 && problemDescription.length < 10 ? '#ff4d4f' : undefined
+            }}
+            status={problemDescription.length > 0 && problemDescription.length < 10 ? 'error' : undefined}
           />
           <Button
             type="primary"
             size="small"
             loading={creating}
             onClick={handleCreateSession}
+            disabled={problemDescription.trim().length < 10 || problemDescription.length > 2000}
             style={{ width: '100%' }}
           >
             创建会话

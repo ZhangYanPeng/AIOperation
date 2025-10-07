@@ -3,6 +3,7 @@ Ollama大模型客户端
 """
 import json
 import asyncio
+import sys
 from typing import Dict, List, Optional, AsyncGenerator, Any
 import httpx
 from app.core.config import settings
@@ -130,28 +131,78 @@ class OllamaClient:
             raise
     
     async def _stream_response(self, response: httpx.Response) -> AsyncGenerator[str, None]:
-        """处理流式响应"""
+        """处理流式响应 - 优化版本，解决缓冲延迟问题"""
         try:
+            print("🔥 OLLAMA: Starting stream response processing")
+            sys.stdout.flush()
             logger.debug("Starting stream response processing")
+            
             line_count = 0
-            async for line in response.aiter_lines():
-                line_count += 1
-                logger.debug(f"Processing line {line_count}: {line[:100]}...")
-                if line:
-                    try:
-                        data = json.loads(line)
-                        if "response" in data:
-                            chunk = data["response"]
-                            if chunk:  # 只返回非空内容
-                                yield chunk
-                        if data.get("done", False):
-                            logger.debug("Stream completed with done flag")
-                            break
-                    except json.JSONDecodeError as e:
-                        logger.warning(f"JSON decode error on line {line_count}: {e}")
-                        continue
-            logger.debug(f"Stream processing completed, total lines: {line_count}")
+            chunk_count = 0
+            buffer = ""
+            
+            # 使用更激进的流式读取策略
+            async for raw_chunk in response.aiter_bytes(chunk_size=1024):
+                if raw_chunk:
+                    # 转换为字符串并添加到缓冲区
+                    chunk_str = raw_chunk.decode('utf-8', errors='ignore')
+                    buffer += chunk_str
+                    
+                    # 处理缓冲区中的完整行
+                    while '\n' in buffer:
+                        line, buffer = buffer.split('\n', 1)
+                        line = line.strip()
+                        
+                        if line:
+                            line_count += 1
+                            try:
+                                data = json.loads(line)
+                                if "response" in data:
+                                    chunk = data["response"]
+                                    if chunk:  # 只返回非空内容
+                                        chunk_count += 1
+                                        print(f"🔥 OLLAMA: Yielding chunk {chunk_count}: '{chunk[:10]}...'")
+                                        sys.stdout.flush()
+                                        sys.stderr.flush()
+                                        
+                                        logger.debug(f"Ollama yielding chunk {chunk_count}: '{chunk[:10]}...'")
+                                        # 强制刷新日志输出
+                                        sys.stdout.flush()
+                                        yield chunk
+                                        
+                                        # 强制交出控制权，确保立即发送
+                                        await asyncio.sleep(0)
+                                        
+                                if data.get("done", False):
+                                    print(f"🔥 OLLAMA: Stream completed with done flag, total chunks: {chunk_count}")
+                                    sys.stdout.flush()
+                                    logger.debug(f"Stream completed with done flag, total chunks: {chunk_count}")
+                                    return
+                            except json.JSONDecodeError as e:
+                                logger.warning(f"JSON decode error on line {line_count}: {e}")
+                                continue
+            
+            # 处理最后的缓冲区内容（如果有）
+            if buffer.strip():
+                try:
+                    data = json.loads(buffer.strip())
+                    if "response" in data:
+                        chunk = data["response"]
+                        if chunk:
+                            chunk_count += 1
+                            print(f"🔥 OLLAMA: Final chunk {chunk_count}: '{chunk[:10]}...'")
+                            sys.stdout.flush()
+                            yield chunk
+                except json.JSONDecodeError:
+                    pass
+            
+            print(f"🔥 OLLAMA: Stream processing completed, total lines: {line_count}, chunks: {chunk_count}")
+            sys.stdout.flush()
+            logger.debug(f"Stream processing completed, total lines: {line_count}, chunks: {chunk_count}")
+            
         except Exception as e:
+            print(f"🔥 OLLAMA: Stream response error: {str(e)}")
+            sys.stdout.flush()
             logger.error("Stream response error", error=str(e))
             raise
     

@@ -4,7 +4,7 @@
 """
 import sys
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 import structlog
 from structlog import contextvars
 from app.core.config import settings
@@ -16,12 +16,29 @@ def configure_logging() -> None:
     # 设置日志级别
     log_level = getattr(logging, settings.log_level.upper(), logging.INFO)
     
+    # 强制设置为无缓冲模式
+    import os
+    os.environ['PYTHONUNBUFFERED'] = '1'
+    
+    # 重新配置 stdout 为无缓冲模式
+    sys.stdout = sys.__stdout__
+    sys.stderr = sys.__stderr__
+    
     # 配置标准库logging
     logging.basicConfig(
         format="%(message)s",
         stream=sys.stdout,
         level=log_level,
+        force=True  # 强制重新配置
     )
+    
+    # 强制设置根日志器为实时输出
+    root_logger = logging.getLogger()
+    for handler in root_logger.handlers:
+        if hasattr(handler, 'stream') and hasattr(handler.stream, 'flush'):
+            handler.stream.flush()
+        if hasattr(handler, 'setLevel'):
+            handler.setLevel(log_level)
     
     # 配置structlog
     structlog.configure(

@@ -125,15 +125,26 @@ class AgentCoordinator:
                 context=self.session_contexts[session_id]
             ):
                 token_count += 1
-                if token_count % 10 == 0:  # 每10个token记录一次日志
-                    logger.debug("Streaming tokens", count=token_count)
+                
+                # 立即记录每个token
+                if chunk.strip():  # 只处理非空内容
+                    # 多重方式强制输出日志
+                    print(f"🔥 COORDINATOR PRINT: Yielding token {token_count}: '{chunk[:20]}...'")
+                    import sys
+                    sys.stdout.flush()
+                    sys.stderr.flush()
                     
-                yield {
-                    "type": "token",
-                    "token": chunk,
-                    "is_complete": False
-                }
-            
+                    logger.info(f"Yielding token {token_count}: '{chunk[:20]}...'")
+                    # 强制刷新日志输出
+                    sys.stdout.flush()
+                    yield {
+                        "type": "token",
+                        "token": chunk,
+                        "is_complete": False
+                    }
+                    # 强制交出控制权，确保立即发送
+                    await asyncio.sleep(0)
+                    
             logger.info("Stream diagnosis completed", total_tokens=token_count)
             
             yield {
