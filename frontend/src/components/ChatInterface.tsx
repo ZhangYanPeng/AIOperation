@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Input, Button, Card, message, Empty, Spin, Tag, Alert } from 'antd';
 import { SendOutlined, RobotOutlined, UserOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { diagnosisService, DiagnosisSession, StreamChatRequest } from '../services/diagnosis';
@@ -43,6 +43,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
   const [loading, setLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [forceUpdate, setForceUpdate] = useState(0); // 强制重新渲染
+  const [streamingContent, setStreamingContent] = useState<string>(''); // 流式内容
+  const [streamingMessageId, setStreamingMessageId] = useState<string>(''); // 流式消息ID
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -66,7 +68,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages]);
+  }, [messages, streamingContent]); // 添加streamingContent依赖
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -181,14 +183,16 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
     };
 
     // 创建流式响应消息的唯一ID
-    const streamingMessageId = 'streaming-' + Date.now();
+    const currentStreamingMessageId = 'streaming-' + Date.now();
+    setStreamingMessageId(currentStreamingMessageId);
+    setStreamingContent('🤔 正在思考...');
     
     // 先添加用户消息，然后添加空的助手消息作为占位符
     setMessages(prev => [
       ...prev, 
       userMessage,
       {
-        id: streamingMessageId,
+        id: currentStreamingMessageId,
         type: 'assistant',
         content: '🤔 正在思考...',
         timestamp: Date.now(),
@@ -271,6 +275,9 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
                   console.log('🤔 思考中:', event.message);
                   const thinkingText = `🤔 ${event.message || '正在思考...'}`;
                   
+                  // 更新流式内容状态
+                  setStreamingContent(thinkingText);
+                  
                   // 更新流式消息显示思考状态
                   setMessages(prev => 
                     prev.map(msg => 
@@ -294,11 +301,12 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
                   
                   assistantContent += event.token || '';
                   console.log('🔢 更新后assistantContent:', assistantContent);
-                  console.log('🔢 查找流式消息ID:', streamingMessageId);
+                  
+                  // 同时更新流式内容状态
+                  setStreamingContent(assistantContent);
                   
                   // 实时更新流式消息的内容
                   setMessages(prev => {
-                    console.log('🔢 当前消息列表:', prev.map(m => ({ id: m.id, content: m.content?.substring(0, 50) + '...', isStreaming: m.isStreaming })));
                     const updated = prev.map(msg => {
                       if (msg.id === streamingMessageId) {
                         console.log('🔢 找到并更新流式消息:', msg.id, '新内容长度:', assistantContent.length);
@@ -306,12 +314,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
                       }
                       return msg;
                     });
-                    console.log('🔢 更新后的消息列表:', updated.map(m => ({ id: m.id, content: m.content?.substring(0, 50) + '...', isStreaming: m.isStreaming })));
                     return updated;
                   });
-                  
-                  // 强制重新渲染
-                  setForceUpdate(prev => prev + 1);
                   break;
                   
                 case 'action_plan':
@@ -389,6 +393,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
       message.error(error.message || '发送消息失败');
     } finally {
       setStreaming(false);
+      setStreamingContent(''); // 清空流式内容
+      setStreamingMessageId(''); // 清空流式消息ID
     }
   };
 
@@ -401,6 +407,22 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
 
   const renderMessage = (msg: Message) => {
     const isUser = msg.type === 'user';
+    
+    // 如果是流式消息，使用实时的流式内容
+    const content = (msg.isStreaming && msg.id === streamingMessageId) 
+      ? streamingContent 
+      : msg.content;
+    
+    // 调试信息
+    if (msg.isStreaming && msg.id === streamingMessageId) {
+      console.log('🎨 渲染流式消息:', {
+        messageId: msg.id,
+        streamingMessageId,
+        content,
+        streamingContent,
+        isStreaming: msg.isStreaming
+      });
+    }
     
     return (
       <div key={msg.id} className={`message-item ${isUser ? 'user-message' : 'assistant-message'}`}>
@@ -421,7 +443,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
             )}
             <div style={{ flex: 1 }}>
               <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
-                {msg.content}
+                {content}
                 {/* 为流式消息添加打字机动画 */}
                 {msg.isStreaming && (
                   <span style={{ 

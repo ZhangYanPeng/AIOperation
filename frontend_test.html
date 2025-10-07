@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>运维智能诊断系统 - 前端测试Demo</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Microsoft YaHei', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        .container {
+            max-width: 800px;
+            width: 90%;
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+        .header {
+            background: #4CAF50;
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+        .header h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+        }
+        .header p {
+            font-size: 1.1em;
+            opacity: 0.9;
+        }
+        .chat-container {
+            height: 500px;
+            display: flex;
+            flex-direction: column;
+        }
+        .messages {
+            flex: 1;
+            padding: 20px;
+            overflow-y: auto;
+            border-bottom: 1px solid #eee;
+        }
+        .message {
+            margin-bottom: 15px;
+            padding: 12px 16px;
+            border-radius: 18px;
+            max-width: 80%;
+            animation: slideIn 0.3s ease-out;
+        }
+        .user-message {
+            background: #007bff;
+            color: white;
+            margin-left: auto;
+        }
+        .assistant-message {
+            background: #f1f3f4;
+            color: #333;
+        }
+        .input-area {
+            padding: 20px;
+            display: flex;
+            gap: 10px;
+        }
+        .input-area input {
+            flex: 1;
+            padding: 12px 16px;
+            border: 2px solid #eee;
+            border-radius: 25px;
+            font-size: 16px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+        .input-area input:focus {
+            border-color: #4CAF50;
+        }
+        .send-btn {
+            padding: 12px 24px;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 25px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        .send-btn:hover {
+            background: #45a049;
+        }
+        .send-btn:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .typing {
+            display: none;
+            color: #666;
+            font-style: italic;
+            padding: 10px 16px;
+        }
+        .typing.show {
+            display: block;
+        }
+        .status-indicator {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 20px;
+            background: #f8f9fa;
+            border-bottom: 1px solid #eee;
+            font-size: 0.9em;
+        }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 5px;
+        }
+        .online { background: #4CAF50; }
+        .offline { background: #f44336; }
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔧 运维智能诊断系统</h1>
+            <p>前端测试Demo - 支持实时流式对话</p>
+        </div>
+
+        <div class="status-indicator">
+            <div>
+                <span class="status-dot online"></span>
+                <span>后端服务状态：运行中</span>
+            </div>
+            <div>
+                <span class="status-dot online"></span>
+                <span>AI模型状态：就绪</span>
+            </div>
+        </div>
+
+        <div class="chat-container">
+            <div class="messages" id="messages">
+                <div class="message assistant-message">
+                    <strong>🤖 AI助手：</strong> 您好！我是运维智能诊断助手。请描述您遇到的问题，我会为您提供专业的诊断建议。
+                </div>
+            </div>
+            <div class="typing" id="typing">🤔 AI正在思考...</div>
+            <div class="input-area">
+                <input 
+                    type="text" 
+                    id="messageInput" 
+                    placeholder="请描述您遇到的运维问题..."
+                    maxlength="500"
+                />
+                <button class="send-btn" id="sendBtn" onclick="sendMessage()">发送</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let isProcessing = false;
+
+        // API配置
+        const API_BASE = 'http://localhost:8000';
+
+        // 初始化
+        document.addEventListener('DOMContentLoaded', function() {
+            const input = document.getElementById('messageInput');
+            input.addEventListener('keypress', function(e) {
+                if (e.key === 'Enter' && !isProcessing) {
+                    sendMessage();
+                }
+            });
+
+            // 检查后端服务状态
+            checkBackendStatus();
+        });
+
+        async function checkBackendStatus() {
+            try {
+                const response = await fetch(`${API_BASE}/api/v1/health`);
+                const data = await response.json();
+                console.log('后端服务状态:', data);
+            } catch (error) {
+                console.warn('后端服务连接失败:', error);
+                addSystemMessage('⚠️ 后端服务连接失败，请确保后端已启动（python main.py）');
+            }
+        }
+
+        async function sendMessage() {
+            if (isProcessing) return;
+
+            const input = document.getElementById('messageInput');
+            const message = input.value.trim();
+            
+            if (!message) {
+                alert('请输入消息内容');
+                return;
+            }
+
+            // 添加用户消息
+            addMessage(message, 'user');
+            input.value = '';
+            
+            isProcessing = true;
+            updateSendButton(true);
+            showTyping(true);
+
+            try {
+                // 模拟流式响应（实际项目中会连接到真实的SSE接口）
+                await simulateStreamResponse(message);
+            } catch (error) {
+                console.error('发送消息失败:', error);
+                addMessage('抱歉，服务暂时不可用。请检查后端服务是否正常运行。', 'assistant');
+            } finally {
+                isProcessing = false;
+                updateSendButton(false);
+                showTyping(false);
+            }
+        }
+
+        async function simulateStreamResponse(userMessage) {
+            // 这里模拟AI的流式响应
+            const responses = [
+                "我正在分析您的问题...",
+                "根据您描述的情况，这可能是一个系统性能问题。",
+                "建议您执行以下诊断步骤：\n1. 检查系统负载：top 或 htop\n2. 查看内存使用：free -h\n3. 检查磁盘空间：df -h",
+                "如果问题持续存在，建议查看系统日志获取更详细的错误信息。"
+            ];
+
+            let fullResponse = "";
+            
+            for (let i = 0; i < responses.length; i++) {
+                await sleep(800); // 模拟网络延迟
+                
+                if (i === 0) {
+                    // 第一次显示思考状态
+                    continue;
+                }
+                
+                fullResponse += (i > 1 ? " " : "") + responses[i];
+                updateAssistantMessage(fullResponse);
+            }
+        }
+
+        function addMessage(content, type) {
+            const messagesDiv = document.getElementById('messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${type}-message`;
+            
+            if (type === 'user') {
+                messageDiv.innerHTML = `<strong>👤 您：</strong> ${content}`;
+            } else {
+                messageDiv.innerHTML = `<strong>🤖 AI助手：</strong> ${content.replace(/\n/g, '<br>')}`;
+            }
+            
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function updateAssistantMessage(content) {
+            const messagesDiv = document.getElementById('messages');
+            let lastAssistantMsg = messagesDiv.querySelector('.assistant-message:last-child');
+            
+            if (!lastAssistantMsg || lastAssistantMsg.textContent.includes('AI助手：') === false) {
+                addMessage(content, 'assistant');
+            } else {
+                lastAssistantMsg.innerHTML = `<strong>🤖 AI助手：</strong> ${content.replace(/\n/g, '<br>')}`;
+            }
+            
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function addSystemMessage(content) {
+            const messagesDiv = document.getElementById('messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message assistant-message';
+            messageDiv.innerHTML = `<strong>📢 系统：</strong> ${content}`;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function showTyping(show) {
+            const typing = document.getElementById('typing');
+            typing.className = show ? 'typing show' : 'typing';
+        }
+
+        function updateSendButton(disabled) {
+            const btn = document.getElementById('sendBtn');
+            btn.disabled = disabled;
+            btn.textContent = disabled ? '发送中...' : '发送';
+        }
+
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        // 测试真实API的函数（可选）
+        async function testRealAPI(message) {
+            try {
+                // 这里是连接真实后端API的代码
+                const response = await fetch(`${API_BASE}/api/v1/diagnosis/sessions/test/stream`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        message: message,
+                        message_type: 'user'
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+
+                const reader = response.body.getReader();
+                let assistantContent = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const chunk = new TextDecoder().decode(value);
+                    const lines = chunk.split('\n');
+
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            const data = line.slice(6);
+                            if (data === '[DONE]') break;
+
+                            try {
+                                const event = JSON.parse(data);
+                                if (event.type === 'token') {
+                                    assistantContent += event.token || '';
+                                    updateAssistantMessage(assistantContent);
+                                }
+                            } catch (e) {
+                                console.warn('解析SSE数据失败:', e);
+                            }
+                        }
+                    }
+                }
+            } catch (error) {
+                console.error('API调用失败:', error);
+                throw error;
+            }
+        }
+    </script>
+</body>
+</html>
