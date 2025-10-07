@@ -43,7 +43,7 @@ class LLMProvider(ABC):
         pass
     
     @abstractmethod
-    async def stream_generate(
+    def stream_generate(
         self,
         prompt: str,
         model: Optional[str] = None,
@@ -53,7 +53,7 @@ class LLMProvider(ABC):
         pass
     
     @abstractmethod
-    async def stream_chat(
+    def stream_chat(
         self,
         messages: List[Dict[str, str]],
         model: Optional[str] = None,
@@ -247,14 +247,25 @@ class LLMService:
         else:
             prompt = f"问题描述：{problem_description}"
         
-        async for chunk in self.provider.stream_generate(
-            prompt=prompt,
-            system=system_prompt,
-            model=model or ModelType.QWEN2,
-            temperature=0.7,
-            max_tokens=2000
-        ):
-            yield chunk
+        logger.info("Starting stream diagnosis", model=model or ModelType.QWEN2)
+        
+        try:
+            token_count = 0
+            async for chunk in self.provider.stream_generate(
+                prompt=prompt,
+                system=system_prompt,
+                model=model or ModelType.QWEN2,
+                temperature=0.7,
+                max_tokens=2000
+            ):
+                token_count += 1
+                yield chunk
+                
+            logger.info("Stream diagnosis completed", total_tokens=token_count)
+                
+        except Exception as e:
+            logger.error("Stream diagnosis failed", error=str(e), exception_type=type(e).__name__)
+            raise
     
     async def analyze_execution_result(
         self,

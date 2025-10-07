@@ -132,18 +132,28 @@ class OllamaClient:
     async def _stream_response(self, response: httpx.Response) -> AsyncGenerator[str, None]:
         """处理流式响应"""
         try:
+            logger.debug("Starting stream response processing")
+            line_count = 0
             async for line in response.aiter_lines():
+                line_count += 1
+                logger.debug(f"Processing line {line_count}: {line[:100]}...")
                 if line:
                     try:
                         data = json.loads(line)
                         if "response" in data:
-                            yield data["response"]
+                            chunk = data["response"]
+                            if chunk:  # 只返回非空内容
+                                yield chunk
                         if data.get("done", False):
+                            logger.debug("Stream completed with done flag")
                             break
-                    except json.JSONDecodeError:
+                    except json.JSONDecodeError as e:
+                        logger.warning(f"JSON decode error on line {line_count}: {e}")
                         continue
+            logger.debug(f"Stream processing completed, total lines: {line_count}")
         except Exception as e:
             logger.error("Stream response error", error=str(e))
+            raise
     
     async def chat(
         self,
@@ -249,7 +259,10 @@ class OllamaClient:
         
         # 所有重试都失败
         logger.error("All generation attempts failed", error=str(last_exception))
-        raise last_exception
+        if last_exception:
+            raise last_exception
+        else:
+            raise Exception("All generation attempts failed with unknown error")
 
 
 # 全局Ollama客户端实例
