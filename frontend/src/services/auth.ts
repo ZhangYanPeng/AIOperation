@@ -31,7 +31,7 @@ export const authService = {
   // 登录
   async login(credentials: LoginRequest): Promise<LoginResponse> {
     const response = await api.post('/auth/login', credentials);
-    const data = response.data.data;
+    const data = response.data; // 后端直接返回数据，不需要.data
     
     // 保存token
     localStorage.setItem('access_token', data.access_token);
@@ -43,13 +43,13 @@ export const authService = {
   // 注册
   async register(userData: RegisterRequest) {
     const response = await api.post('/auth/register', userData);
-    return response.data.data;
+    return response.data; // 后端直接返回数据
   },
 
   // 获取当前用户信息
   async getCurrentUser() {
     const response = await api.get('/auth/me');
-    return response.data.data;
+    return response.data; // 后端直接返回数据
   },
 
   // 登出

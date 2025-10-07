@@ -11,7 +11,7 @@ class DatabaseSettings(BaseSettings):
     """数据库配置"""
     model_config = SettingsConfigDict(env_prefix="DATABASE_")
     
-    url: str = Field(default="postgresql+asyncpg://postgres:password@localhost:5432/ai_operation")
+    url: str = Field(default="postgresql+asyncpg://user:pass@localhost:5432/diagnosis")
     pool_size: int = Field(default=20)
     max_overflow: int = Field(default=10)
     echo: bool = Field(default=False)
@@ -89,7 +89,7 @@ class SecuritySettings(BaseSettings):
     rate_limit_enabled: bool = Field(default=True)
     rate_limit_requests: int = Field(default=100)
     rate_limit_window: int = Field(default=60)
-    cors_origins: List[str] = Field(default=["http://localhost:3000", "http://localhost:8080"])
+    cors_origins: List[str] = Field(default=["http://localhost:3000", "http://localhost:3001", "http://localhost:8080", "http://localhost:8001"])
 
 
 class ExecutionSettings(BaseSettings):

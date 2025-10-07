@@ -1,318 +1,277 @@
 # 运维智能诊断系统
 
-基于 FastAPI + AgentScope 的智能运维诊断系统，支持对话式故障诊断和自动化执行。
+基于 AgentScope 和完全开源技术栈构建的智能运维诊断系统，支持类似 Qoder 的流式交互体验。
 
-## ✨ 特性
+## 🚀 系统特性
 
-- 🤖 **智能对话诊断**: 基于大语言模型的自然语言故障诊断
-- 🔄 **流式响应**: 实时流式输出，提供即时反馈
-- 🎯 **多智能体协作**: 诊断、执行、知识、分析智能体协同工作
-- 📊 **实时通信**: WebSocket支持，实时状态更新
-- 🗄️ **完整数据管理**: PostgreSQL + Redis + Chroma向量数据库
-- 🐳 **容器化部署**: Docker Compose一键部署
-- 🎨 **现代化界面**: React + Ant Design响应式前端
+- **智能诊断**: 基于 AgentScope 多智能体协作
+- **流式体验**: 支持 token 级别的实时显示
+- **完全开源**: 0 成本，所有组件均为开源
+- **本地部署**: 数据私有，无需外网 API
+- **中文优化**: 针对中文运维场景优化
 
-## 🛠 技术栈
+## 🛠️ 技术栈
 
-### 后端技术栈
-- **Web框架**: FastAPI + Uvicorn
-- **智能体框架**: AgentScope（自研多智能体架构）
-- **大模型**: Ollama + Qwen2/Llama3（完全本地化）
-- **数据库**: PostgreSQL + Redis + Chroma
-- **消息队列**: Apache Kafka
-- **搜索引擎**: Elasticsearch OSS
+| 组件 | 技术选型 | 说明 |
+|------|---------|------|
+| **大模型** | Ollama + Qwen2-7B | 阿里开源中文大模型 |
+| **智能体框架** | AgentScope | 微软开源多智能体框架 |
+| **Web框架** | FastAPI + Uvicorn | 支持 SSE 和 WebSocket |
+| **数据库** | PostgreSQL | 开源关系型数据库 |
+| **向量数据库** | Chroma | 开源向量存储 |
+| **搜索引擎** | Elasticsearch OSS | 开源搜索引擎 |
+| **消息队列** | Apache Kafka | 开源消息中间件 |
+| **缓存** | Redis | 开源内存数据库 |
 
-### 前端技术栈
-- **框架**: React 18 + TypeScript
-- **UI组件**: Ant Design 5.x
-- **HTTP客户端**: Axios
-- **实时通信**: WebSocket + EventSource
+## 📋 环境要求
+
+### 推荐配置
+- **CPU**: 8核以上（支持 AVX2 指令集）
+- **内存**: 16GB 以上
+- **存储**: 50GB SSD
+- **显卡**: 可选 NVIDIA GPU（加速推理）
+
+### 最小配置
+- **CPU**: 4核
+- **内存**: 8GB
+- **存储**: 20GB
+
+### 软件要求
+- Docker & Docker Compose
+- Python 3.9+
+- Git
 
 ## 🚀 快速开始
 
-### 环境要求
-
-- Python 3.11+
-- Docker & Docker Compose
-- Node.js 18+ (可选，用于前端开发)
-
 ### 1. 克隆项目
-
 ```bash
-git clone <repository-url>
+git clone <your-repo-url>
 cd AIOperation
 ```
 
-### 2. 快速测试
-
-运行自动化测试脚本检查环境：
-
+### 2. 启动基础服务
 ```bash
-./scripts/test.sh
-```
-
-### 3. 使用Docker Compose启动（推荐）
-
-```bash
-# 启动所有服务
+# 启动所有开源服务（首次运行需要下载大模型，约5-10分钟）
 docker-compose up -d
 
 # 查看服务状态
 docker-compose ps
 
-# 查看日志
-docker-compose logs -f backend
+# 查看Ollama模型下载进度
+docker-compose logs -f ollama
 ```
 
-### 4. 开发环境启动
-
-#### 启动基础服务
+### 3. 安装Python依赖
 ```bash
-# 启动数据库等基础服务
-docker-compose -f docker-compose.dev.yml up -d
-```
-
-#### 启动后端服务
-```bash
-cd backend
-
 # 创建虚拟环境
-python3 -m venv venv
-source venv/bin/activate  # Linux/Mac
-# 或 venv\Scripts\activate  # Windows
+python -m venv venv
+source venv/bin/activate  # Windows: venv\Scripts\activate
 
 # 安装依赖
 pip install -r requirements.txt
-
-# 启动服务
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-#### 启动前端服务（可选）
+### 4. 初始化数据库
 ```bash
-cd frontend
+# 数据库迁移
+alembic upgrade head
 
-# 安装依赖
-npm install
-
-# 启动开发服务器
-npm start
+# 创建测试数据（可选）
+python scripts/init_data.py
 ```
 
-### 5. 访问应用
+### 5. 启动应用
+```bash
+# 开发模式启动
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 
-- **前端界面**: http://localhost:3000
-- **后端API**: http://localhost:8000
+# 或者使用脚本启动
+python run.py
+```
+
+### 6. 验证安装
+访问以下地址验证服务状态：
+
+- **主应用**: http://localhost:8000
 - **API文档**: http://localhost:8000/docs
-- **WebSocket**: ws://localhost:8000/api/v1/ws/diagnosis/{session_id}
+- **健康检查**: http://localhost:8000/health
+- **Kibana**: http://localhost:5601
+- **Ollama**: http://localhost:11434
 
-### 6. 默认账户
+## 🧪 测试系统
 
-系统预置了以下测试账户：
+### 测试大模型服务
+```bash
+curl -X POST http://localhost:11434/api/generate \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "qwen2:7b",
+    "prompt": "你好，请介绍一下你自己",
+    "stream": false
+  }'
+```
 
-- **管理员**: `admin` / `admin123`
-- **普通用户**: `user` / `user123`
+### 测试流式诊断接口
+```bash
+curl -X POST http://localhost:8000/api/v1/diagnosis/sessions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "problem_description": "服务器CPU使用率过高",
+    "environment_info": {
+      "system_type": "Linux",
+      "version": "Ubuntu 20.04"
+    }
+  }'
+```
 
-## 📖 使用指南
+## 📁 项目结构
+
+```
+AIOperation/
+├── agents/                     # AgentScope 智能体定义
+│   ├── diagnosis_agent.py      # 主诊断智能体
+│   ├── execution_agent.py      # 执行智能体
+│   ├── knowledge_agent.py      # 知识智能体
+│   └── analysis_agent.py       # 分析智能体
+├── api/                        # FastAPI 接口
+│   ├── diagnosis.py            # 诊断相关接口
+│   ├── websocket.py            # WebSocket 处理
+│   └── streaming.py            # SSE 流式接口
+├── services/                   # 业务服务层
+│   ├── session_manager.py      # 会话管理
+│   ├── knowledge_service.py    # 知识库服务
+│   └── execution_service.py    # 执行服务
+├── models/                     # 数据模型
+├── config/                     # 配置文件
+├── scripts/                    # 工具脚本
+├── docker-compose.yml          # Docker 部署配置
+├── requirements.txt            # Python 依赖
+└── main.py                     # 应用入口
+```
+
+## 📖 使用说明
 
 ### 创建诊断会话
-
-1. 登录系统后，点击"新建诊断会话"
-2. 详细描述遇到的问题
-3. 系统将自动分析并提供诊断建议
-4. 跟随系统建议执行诊断步骤
-5. 提交执行结果获取进一步分析
-
-### API使用示例
-
 ```python
-import requests
+import httpx
 
-# 登录获取token
-response = requests.post('http://localhost:8000/api/v1/auth/login', json={
-    'username': 'admin',
-    'password': 'admin123'
-})
-token = response.json()['data']['access_token']
-
-# 创建诊断会话
-headers = {'Authorization': f'Bearer {token}'}
-response = requests.post(
-    'http://localhost:8000/api/v1/diagnosis/sessions',
-    headers=headers,
-    json={'problem_description': '服务器CPU使用率过高'}
-)
-session_id = response.json()['data']['id']
-print(f'会话创建成功: {session_id}')
+async def create_diagnosis_session():
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            "http://localhost:8000/api/v1/diagnosis/sessions",
+            json={
+                "problem_description": "MySQL数据库连接超时",
+                "environment_info": {
+                    "system_type": "Linux",
+                    "version": "CentOS 7"
+                }
+            }
+        )
+        return response.json()
 ```
 
-### WebSocket使用示例
-
+### 流式诊断对话
 ```javascript
-const ws = new WebSocket(`ws://localhost:8000/api/v1/ws/diagnosis/${sessionId}?token=${token}`);
+// 前端 SSE 连接示例
+const eventSource = new EventSource('/api/v1/diagnosis/sessions/session_123/stream');
 
-ws.onmessage = (event) => {
+eventSource.addEventListener('thinking', (event) => {
     const data = JSON.parse(event.data);
-    console.log('收到消息:', data);
-};
+    console.log('AI思考中:', data.message);
+});
 
-ws.send(JSON.stringify({
-    type: 'diagnosis_request',
-    content: '请检查系统负载情况',
-    context: {}
-}));
-```
+eventSource.addEventListener('token', (event) => {
+    const data = JSON.parse(event.data);
+    appendToken(data.content);  // 逐字显示
+});
 
-## 🏗 系统架构
-
-```
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   React前端     │────│   FastAPI后端   │────│   智能体集群     │
-│                 │    │                 │    │                 │
-│ • 用户界面      │    │ • REST API     │    │ • 诊断智能体    │
-│ • WebSocket通信 │    │ • WebSocket服务 │    │ • 执行智能体    │
-│ • 状态管理      │    │ • 认证授权      │    │ • 知识智能体    │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-         │                       │                       │
-         └───────────────────────┼───────────────────────┘
-                                 │
-                ┌────────────────┴────────────────┐
-                │           数据层                │
-                │                                 │
-  ┌─────────────┼─────────────┬─────────────┬─────┴─────────────┐
-  │             │             │             │                   │
-┌─▼──┐    ┌────▼───┐    ┌────▼───┐    ┌───▼────┐       ┌─────▼─────┐
-│PG  │    │ Redis  │    │Chroma  │    │ Kafka  │  ...  │  Ollama   │
-│DB  │    │ 缓存   │    │向量DB  │    │消息队列 │       │  大模型   │
-└────┘    └────────┘    └────────┘    └────────┘       └───────────┘
+eventSource.addEventListener('action_plan', (event) => {
+    const data = JSON.parse(event.data);
+    renderActionPlan(data);  // 显示执行计划
+});
 ```
 
 ## 🔧 配置说明
 
-主要配置文件位于 `backend/.env`，包含以下配置项：
+### 大模型配置
+编辑 `config/agents_config.json`：
 
-```bash
-# 数据库配置
-DATABASE_URL=postgresql+asyncpg://postgres:password@localhost:5432/ai_operation
+```json
+{
+  "agents": {
+    "diagnosis_agent": {
+      "model_type": "ollama",
+      "model_name": "qwen2:7b",
+      "api_base": "http://localhost:11434",
+      "temperature": 0.7
+    }
+  }
+}
+```
 
-# 大模型配置
+### 数据库配置
+编辑 `.env` 文件：
+
+```env
+DATABASE_URL=postgresql://user:pass@localhost:5432/diagnosis
+REDIS_URL=redis://localhost:6379
+ELASTICSEARCH_URL=http://localhost:9200
 OLLAMA_BASE_URL=http://localhost:11434
-OLLAMA_DEFAULT_MODEL=qwen2:7b
-
-# JWT配置
-JWT_SECRET_KEY=your-secret-key
-JWT_ACCESS_TOKEN_EXPIRE_MINUTES=60
-
-# 其他配置项...
 ```
 
-## 🧪 开发指南
-
-### 添加新的智能体
-
-1. 继承 `BaseAgent` 类
-2. 实现 `process_message` 和 `execute_task` 方法
-3. 在 `AgentCoordinator` 中注册
-
-```python
-from agents.base_agent import BaseAgent, AgentRole
-
-class CustomAgent(BaseAgent):
-    def __init__(self):
-        super().__init__(
-            agent_id="custom_agent",
-            role=AgentRole.ANALYSIS,
-            name="自定义智能体"
-        )
-    
-    async def process_message(self, message):
-        # 实现消息处理逻辑
-        pass
-        
-    async def execute_task(self, task):
-        # 实现任务执行逻辑
-        pass
-```
-
-### 添加新的API接口
-
-1. 在 `app/api/v1/` 下创建新的路由文件
-2. 定义相应的 Pydantic 模型
-3. 在 `app/api/v1/__init__.py` 中注册路由
-
-### 运行测试
-
-```bash
-cd backend
-pytest tests/ -v
-```
-
-## 📚 API文档
-
-启动服务后访问以下地址查看完整API文档：
-
-- **Swagger UI**: http://localhost:8000/docs
-- **ReDoc**: http://localhost:8000/redoc
-
-## 🐳 部署指南
-
-### 生产环境部署
-
-1. 修改环境配置文件
-2. 构建生产镜像
-3. 使用Docker Compose部署
-
-```bash
-# 生产环境部署
-docker-compose up -d
-
-# 查看服务状态
-docker-compose ps
-
-# 备份数据
-./scripts/backup.sh
-```
-
-### 扩展部署
-
-支持水平扩展，可以启动多个后端实例：
-
-```bash
-docker-compose up -d --scale backend=3
-```
-
-## 🔍 故障排除
+## 🐛 故障排除
 
 ### 常见问题
 
-1. **数据库连接失败**
-   ```bash
-   # 检查PostgreSQL服务
-   docker-compose exec postgres pg_isready
-   ```
-
-2. **大模型服务不可用**
-   ```bash
-   # 检查Ollama服务
-   curl http://localhost:11434/api/tags
-   ```
-
-3. **前端无法连接后端**
-   - 检查CORS配置
-   - 确认API端口正确
-
-### 日志查看
-
+**1. Ollama 模型下载缓慢**
 ```bash
-# 查看后端日志
-docker-compose logs -f backend
-
-# 查看数据库日志
-docker-compose logs -f postgres
-
-# 查看所有服务日志
-docker-compose logs -f
+# 使用国内镜像加速
+export OLLAMA_HOST=https://ollama.your-mirror.com
+docker-compose restart ollama
 ```
+
+**2. 内存不足**
+```bash
+# 使用更小的模型
+docker exec -it ollama ollama pull qwen2:1.5b
+```
+
+**3. 端口冲突**
+```bash
+# 检查端口占用
+netstat -tulpn | grep :8000
+# 修改 docker-compose.yml 中的端口映射
+```
+
+**4. ElasticSearch 启动失败**
+```bash
+# 增加虚拟内存限制
+sudo sysctl -w vm.max_map_count=262144
+```
+
+## 🔄 开发模式
+
+### 热重载开发
+```bash
+# 启动开发服务器
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
+
+# 监听文件变化
+watchfiles 'uvicorn main:app --reload' .
+```
+
+### 调试模式
+```bash
+# 启用调试日志
+export LOG_LEVEL=DEBUG
+python main.py
+```
+
+## 📚 API 文档
+
+启动服务后访问：
+- **Swagger UI**: http://localhost:8000/docs
+- **ReDoc**: http://localhost:8000/redoc
 
 ## 🤝 贡献指南
 
@@ -320,27 +279,29 @@ docker-compose logs -f
 2. 创建特性分支 (`git checkout -b feature/AmazingFeature`)
 3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
 4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 创建 Pull Request
+5. 打开 Pull Request
 
 ## 📄 许可证
 
-MIT License - 详见 [LICENSE](LICENSE) 文件
+本项目采用 MIT 许可证 - 查看 [LICENSE](LICENSE) 文件了解详情。
 
-## 🙏 致谢
+## 🆘 获得帮助
 
-- [FastAPI](https://fastapi.tiangolo.com/) - 现代高性能Web框架
-- [Ollama](https://ollama.ai/) - 本地大模型运行环境
-- [Ant Design](https://ant.design/) - 企业级UI设计语言
-- [React](https://react.dev/) - 用户界面构建库
+- **GitHub Issues**: [提交问题](https://github.com/your-repo/issues)
+- **讨论区**: [GitHub Discussions](https://github.com/your-repo/discussions)
+- **文档**: [在线文档](https://your-docs-site.com)
 
-## 📞 支持
+## 🎯 路线图
 
-如有问题或建议，请：
-
-- 创建 [GitHub Issue](https://github.com/your-repo/issues)
-- 查看 [项目文档](./docs/)
-- 联系开发团队
+- [x] 基础智能体框架
+- [x] 流式输出支持
+- [x] 完全开源部署
+- [ ] 前端界面开发
+- [ ] 更多大模型支持
+- [ ] 插件系统
+- [ ] 监控告警
+- [ ] 多租户支持
 
 ---
 
-⭐ 如果这个项目对您有帮助，请给个Star支持一下！
+**💡 提示**: 首次启动需要下载大模型文件（约4GB），请耐心等待。建议使用SSD存储以获得更好的性能。

@@ -10,7 +10,7 @@ from fastapi import Request, Response, HTTPException, status
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import settings
-from app.services.cache.redis_client import get_redis_client
+from app.services.cache.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +123,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         """检查限流状态"""
         try:
             if not self.redis_client:
-                self.redis_client = await get_redis_client()
+                self.redis_client = get_redis()
             
             current_time = int(time.time())
             window_start = current_time - window_seconds

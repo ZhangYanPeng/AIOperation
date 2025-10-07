@@ -18,7 +18,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
       const response = await authService.login(values);
       onLogin(response.user);
     } catch (error: any) {
-      const errorMessage = error.response?.data?.message || '登录失败，请检查用户名和密码';
+      const errorMessage = error.response?.data?.detail || error.response?.data?.message || '登录失败，请检查用户名和密码';
       message.error(errorMessage);
     } finally {
       setLoading(false);

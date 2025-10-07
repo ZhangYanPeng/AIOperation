@@ -286,12 +286,13 @@ class DiagnosisService:
         context: Optional[Dict[str, Any]] = None
     ):
         """处理流式诊断"""
-        return self.coordinator.stream_process_user_message(
+        async for chunk in self.coordinator.stream_process_user_message(
             session_id=session_id,
             user_message=user_message,
             message_type="diagnosis_request",
             context=context
-        )
+        ):
+            yield chunk
     
     async def process_feedback(
         self,

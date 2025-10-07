@@ -65,7 +65,23 @@ def verify_token(token: str) -> Optional[str]:
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """验证密码"""
-    return pwd_context.verify(plain_password, hashed_password)
+    try:
+        # 限制密码长度以防止bcrypt错误
+        if len(plain_password.encode('utf-8')) > 72:
+            return False
+        
+        return pwd_context.verify(plain_password, hashed_password)
+    except ValueError as e:
+        # 处理bcrypt的长度限制错误
+        if "password cannot be longer than 72 bytes" in str(e):
+            return False
+        raise
+    except Exception as e:
+        # 记录其他错误
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.error(f"Password verification error: {e}")
+        return False
 
 
 def get_password_hash(password: str) -> str:

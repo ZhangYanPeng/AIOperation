@@ -1,167 +1,161 @@
 version: '3.8'
 
 services:
-  # PostgreSQL数据库
-  postgres:
-    image: postgres:15
-    container_name: ai_operation_postgres
-    environment:
-      POSTGRES_DB: ai_operation
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: password
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./scripts/init_db.sql:/docker-entrypoint-initdb.d/init_db.sql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  # Redis缓存
-  redis:
-    image: redis:7-alpine
-    container_name: ai_operation_redis
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  # Kafka消息队列
-  kafka:
-    image: confluentinc/cp-kafka:latest
-    container_name: ai_operation_kafka
-    depends_on:
-      - zookeeper
-    ports:
-      - "9092:9092"
-    environment:
-      KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-    volumes:
-      - kafka_data:/var/lib/kafka/data
-
-  # Zookeeper (Kafka依赖)
-  zookeeper:
-    image: confluentinc/cp-zookeeper:latest
-    container_name: ai_operation_zookeeper
-    ports:
-      - "2181:2181"
-    environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
-
-  # Chroma向量数据库
-  chroma:
-    image: chromadb/chroma:latest
-    container_name: ai_operation_chroma
+  # 主应用服务
+  diagnosis-app:
+    build: .
     ports:
       - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://user:pass@postgres:5432/diagnosis
+      - REDIS_URL=redis://redis:6379
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - CHROMA_HOST=chroma
+      - CHROMA_PORT=8000
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+      - ollama
+      - elasticsearch
+      - chroma
+    restart: unless-stopped
+  
+  # PostgreSQL 数据库
+  postgres:
+    image: postgres:15
+    environment:
+      - POSTGRES_DB=diagnosis
+      - POSTGRES_USER=user
+      - POSTGRES_PASSWORD=pass
     volumes:
-      - chroma_data:/chroma/chroma
-    environment:
-      CHROMA_SERVER_HOST: 0.0.0.0
-      CHROMA_SERVER_HTTP_PORT: 8000
-
-  # Elasticsearch搜索引擎
-  elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.0
-    container_name: ai_operation_elasticsearch
-    environment:
-      - discovery.type=single-node
-      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
-      - xpack.security.enabled=false
+      - postgres_data:/var/lib/postgresql/data
     ports:
-      - "9200:9200"
-      - "9300:9300"
+      - "5432:5432"
+    restart: unless-stopped
+  
+  # Redis 缓存
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
     volumes:
-      - elasticsearch_data:/usr/share/elasticsearch/data
-
-  # Ollama大模型服务
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+  
+  # Zookeeper (Kafka 依赖)
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    environment:
+      - ZOOKEEPER_CLIENT_PORT=2181
+      - ZOOKEEPER_TICK_TIME=2000
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+    restart: unless-stopped
+  
+  # Kafka 消息队列
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    depends_on:
+      - zookeeper
+    environment:
+      - KAFKA_BROKER_ID=1
+      - KAFKA_ZOOKEEPER_CONNECT=zookeeper:2181
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9093
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      - KAFKA_INTER_BROKER_LISTENER_NAME=PLAINTEXT
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_AUTO_CREATE_TOPICS_ENABLE=true
+    ports:
+      - "9093:9093"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    restart: unless-stopped
+  
+  # Ollama 大模型服务
   ollama:
     image: ollama/ollama:latest
-    container_name: ai_operation_ollama
     ports:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
     environment:
       - OLLAMA_HOST=0.0.0.0
-    # 如果有GPU，可以取消注释下面的配置
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: 1
-    #           capabilities: [gpu]
-
-  # 后端应用
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: ai_operation_backend
+    restart: unless-stopped
+    # 初始化脚本：下载必要的模型
+    entrypoint: >
+      sh -c "
+        ollama serve &
+        echo 'Waiting for Ollama to start...'
+        sleep 10
+        echo 'Downloading Qwen2-7B model...'
+        ollama pull qwen2:7b
+        echo 'Downloading Llama3-8B model...'
+        ollama pull llama3:8b
+        echo 'Downloading ChatGLM3-6B model...'
+        ollama pull chatglm3:6b
+        echo 'All models downloaded successfully!'
+        wait
+      "
+  
+  # Chroma 向量数据库
+  chroma:
+    image: chromadb/chroma:latest
     ports:
-      - "8080:8000"
+      - "8001:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
     environment:
-      - DATABASE_URL=postgresql+asyncpg://postgres:password@postgres:5432/ai_operation
-      - REDIS_URL=redis://redis:6379/0
-      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-      - CHROMA_HOST=chroma
+      - CHROMA_HOST=0.0.0.0
       - CHROMA_PORT=8000
-      - ELASTICSEARCH_URL=http://elasticsearch:9200
-      - OLLAMA_BASE_URL=http://ollama:11434
-    depends_on:
-      - postgres
-      - redis
-      - kafka
-      - chroma
-      - elasticsearch
-      - ollama
-    volumes:
-      - ./backend:/app
-      - uploads_data:/app/uploads
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # 前端应用 (开发环境)
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile.dev
-    container_name: ai_operation_frontend
-    ports:
-      - "3000:3000"
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
+      - ALLOW_RESET=TRUE
+    restart: unless-stopped
+  
+  # Elasticsearch 搜索引擎
+  elasticsearch:
+    image: elasticsearch:7.17.22
     environment:
-      - REACT_APP_API_URL=http://localhost:8080
+      - discovery.type=single-node
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+      - cluster.name=diagnosis-cluster
+      - node.name=diagnosis-node
+      - bootstrap.memory_lock=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    restart: unless-stopped
+  
+  # Kibana 可视化界面
+  kibana:
+    image: kibana:7.17.22
     depends_on:
-      - backend
+      - elasticsearch
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - SERVER_NAME=kibana
+      - SERVER_HOST=0.0.0.0
+    ports:
+      - "5601:5601"
+    restart: unless-stopped
 
 volumes:
   postgres_data:
   redis_data:
+  zookeeper_data:
   kafka_data:
+  ollama_data:
   chroma_data:
   elasticsearch_data:
-  ollama_data:
-  uploads_data:
 
 networks:
   default:
-    name: ai_operation_network
+    name: diagnosis-network

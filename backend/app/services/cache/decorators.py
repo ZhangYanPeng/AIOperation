@@ -232,8 +232,57 @@ class KnowledgeCache:
         return await self.cache.clear_pattern(pattern) > 0
 
 
-# 全局缓存管理器实例
-session_cache = SessionCache()
-user_cache = UserCache()
-rate_limit_cache = RateLimitCache()
-knowledge_cache = KnowledgeCache()
+# 全局缓存管理器实例 - 在实际使用时才初始化
+_session_cache: Optional[SessionCache] = None
+_user_cache: Optional[UserCache] = None
+_rate_limit_cache: Optional[RateLimitCache] = None
+_knowledge_cache: Optional[KnowledgeCache] = None
+
+
+def get_session_cache() -> SessionCache:
+    """获取会话缓存实例"""
+    global _session_cache
+    if _session_cache is None:
+        _session_cache = SessionCache()
+    return _session_cache
+
+
+def get_user_cache() -> UserCache:
+    """获取用户缓存实例"""
+    global _user_cache
+    if _user_cache is None:
+        _user_cache = UserCache()
+    return _user_cache
+
+
+def get_rate_limit_cache() -> RateLimitCache:
+    """获取限流缓存实例"""
+    global _rate_limit_cache
+    if _rate_limit_cache is None:
+        _rate_limit_cache = RateLimitCache()
+    return _rate_limit_cache
+
+
+def get_knowledge_cache() -> KnowledgeCache:
+    """获取知识库缓存实例"""
+    global _knowledge_cache
+    if _knowledge_cache is None:
+        _knowledge_cache = KnowledgeCache()
+    return _knowledge_cache
+
+
+# 为了向后兼容，提供全局变量接口
+def _lazy_init():
+    """延迟初始化全局实例"""
+    global session_cache, user_cache, rate_limit_cache, knowledge_cache
+    if 'session_cache' not in globals():
+        session_cache = get_session_cache()
+    if 'user_cache' not in globals():
+        user_cache = get_user_cache()
+    if 'rate_limit_cache' not in globals():
+        rate_limit_cache = get_rate_limit_cache()
+    if 'knowledge_cache' not in globals():
+        knowledge_cache = get_knowledge_cache()
+
+# 立即初始化全局变量
+_lazy_init()

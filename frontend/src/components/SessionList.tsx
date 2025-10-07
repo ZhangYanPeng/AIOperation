@@ -31,6 +31,7 @@ const SessionList: React.FC<SessionListProps> = ({
     setLoading(true);
     try {
       const response = await diagnosisService.getSessions(1, 50);
+      // 根据后端的 SessionListResponse 结构，应该是 response.sessions
       onSessionsChange(response.sessions);
     } catch (error) {
       message.error('加载会话列表失败');
@@ -56,6 +57,10 @@ const SessionList: React.FC<SessionListProps> = ({
       };
 
       const newSession = await diagnosisService.createSession(request);
+      console.log('🎉 创建会话成功:', newSession);
+      console.log('🎉 新会话 ID:', newSession?.id);
+      console.log('🎉 新会话 ID 类型:', typeof newSession?.id);
+      
       onSessionsChange([newSession, ...sessions]);
       onSessionSelect(newSession);
       setProblemDescription('');
@@ -167,6 +172,7 @@ const SessionList: React.FC<SessionListProps> = ({
         ) : (
           <List
             dataSource={sessions}
+            rowKey="id"
             renderItem={(session) => (
               <List.Item
                 style={{
@@ -185,7 +191,7 @@ const SessionList: React.FC<SessionListProps> = ({
                     marginBottom: 4
                   }}>
                     <MessageOutlined style={{ color: '#1890ff' }} />
-                    <Tag color={getStatusColor(session.status)} size="small">
+                    <Tag color={getStatusColor(session.status)}>
                       {getStatusText(session.status)}
                     </Tag>
                   </div>
@@ -203,7 +209,7 @@ const SessionList: React.FC<SessionListProps> = ({
                       WebkitBoxOrient: 'vertical',
                     }}
                   >
-                    {session.problem_description}
+                    {session.problem_description || '新建会话'}
                   </div>
                   
                   <div style={{
@@ -214,7 +220,7 @@ const SessionList: React.FC<SessionListProps> = ({
                     gap: 4
                   }}>
                     <ClockCircleOutlined />
-                    {new Date(session.created_at).toLocaleString()}
+                    {session.created_at ? new Date(session.created_at).toLocaleString() : '未知'}
                   </div>
                 </div>
               </List.Item>

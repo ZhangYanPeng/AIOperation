@@ -55,9 +55,17 @@ async def init_db() -> None:
     
     logger.info("Initializing database...")
     
-    async with engine.begin() as conn:
-        # 创建所有表
-        await conn.run_sync(Base.metadata.create_all)
+    try:
+        async with engine.begin() as conn:
+            # 创建所有表
+            await conn.run_sync(Base.metadata.create_all)
+    except Exception as e:
+        # 如果是类型已存在的错误，忽略它
+        if "already exists" in str(e) or "duplicate key" in str(e):
+            logger.warning(f"Database objects already exist, continuing: {e}")
+        else:
+            logger.error(f"Database initialization failed: {e}")
+            raise
     
     logger.info("Database initialized successfully")
 

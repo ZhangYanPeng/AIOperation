@@ -60,5 +60,24 @@ async def close_redis() -> None:
 def get_redis() -> redis.Redis:
     """获取Redis客户端"""
     if redis_client is None:
-        raise RuntimeError("Redis client not initialized")
+        # 在Redis还没有初始化时，返回一个模拟Redis对象
+        from unittest.mock import AsyncMock
+        mock_redis = AsyncMock()
+        mock_redis.get = AsyncMock(return_value=None)
+        mock_redis.set = AsyncMock(return_value=True)
+        mock_redis.delete = AsyncMock(return_value=0)
+        mock_redis.exists = AsyncMock(return_value=False)
+        mock_redis.expire = AsyncMock(return_value=False)
+        mock_redis.ttl = AsyncMock(return_value=-1)
+        mock_redis.incr = AsyncMock(return_value=1)
+        mock_redis.decr = AsyncMock(return_value=0)
+        mock_redis.hget = AsyncMock(return_value=None)
+        mock_redis.hset = AsyncMock(return_value=1)
+        mock_redis.hgetall = AsyncMock(return_value={})
+        mock_redis.hdel = AsyncMock(return_value=0)
+        mock_redis.lpush = AsyncMock(return_value=1)
+        mock_redis.rpop = AsyncMock(return_value=None)
+        mock_redis.llen = AsyncMock(return_value=0)
+        mock_redis.keys = AsyncMock(return_value=[])
+        return mock_redis
     return redis_client
