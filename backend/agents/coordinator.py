@@ -108,15 +108,33 @@ class AgentCoordinator:
         try:
             # 流式生成诊断结果
             problem_description = user_message
+            logger.info("Starting stream diagnosis", problem=problem_description)
+            
+            # 确保LLM服务可用
+            if not diagnosis_agent.llm_service:
+                logger.error("LLM service not available")
+                yield {
+                    "type": "error",
+                    "message": "LLM服务不可用"
+                }
+                return
+            
+            token_count = 0
             async for chunk in diagnosis_agent.llm_service.stream_diagnose_problem(
                 problem_description=problem_description,
                 context=self.session_contexts[session_id]
             ):
+                token_count += 1
+                if token_count % 10 == 0:  # 每10个token记录一次日志
+                    logger.debug("Streaming tokens", count=token_count)
+                    
                 yield {
                     "type": "token",
                     "token": chunk,
                     "is_complete": False
                 }
+            
+            logger.info("Stream diagnosis completed", total_tokens=token_count)
             
             yield {
                 "type": "thinking",
@@ -149,7 +167,7 @@ class AgentCoordinator:
             }
             
         except Exception as e:
-            logger.error("Stream processing failed", error=str(e))
+            logger.error("Stream processing failed", error=str(e), exception_type=type(e).__name__)
             yield {
                 "type": "error",
                 "message": f"处理失败: {str(e)}"
