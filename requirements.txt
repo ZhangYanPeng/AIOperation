@@ -1,0 +1,80 @@
+# FastAPI 核心依赖
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+pydantic==2.5.0
+pydantic-settings==2.1.0
+
+# AgentScope 智能体框架
+agentscope==0.0.4
+
+# 大模型集成
+langchain==0.1.0
+langchain-community==0.0.10
+ollama==0.1.7
+
+# 数据库相关
+sqlalchemy==2.0.23
+asyncpg==0.29.0  # PostgreSQL async driver
+alembic==1.13.1
+
+# Redis 缓存
+redis==5.0.1
+aioredis==2.0.1
+
+# Kafka 消息队列
+kafka-python==2.0.2
+aiokafka==0.10.0
+
+# Elasticsearch 搜索
+elasticsearch==7.17.9
+elasticsearch-dsl==7.4.1
+
+# 向量数据库
+chromadb==0.4.18
+
+# HTTP 客户端
+httpx==0.25.2
+aiohttp==3.9.1
+
+# WebSocket 支持
+websockets==12.0
+
+# JSON 和序列化
+orjson==3.9.10
+
+# 日志和监控
+loguru==0.7.2
+prometheus-client==0.19.0
+
+# 工具库
+python-multipart==0.0.6
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+python-dotenv==1.0.0
+
+# 数据处理
+pandas==2.1.4
+numpy==1.24.3
+
+# 文档处理
+python-docx==1.0.1
+openpyxl==3.1.2
+PyPDF2==3.0.1
+markdown==3.5.1
+
+# 时间处理
+python-dateutil==2.8.2
+
+# 验证和类型检查
+email-validator==2.1.0
+python-validator==1.1.0
+
+# 开发工具
+pytest==7.4.3
+pytest-asyncio==0.21.1
+black==23.11.0
+isort==5.12.0
+flake8==6.1.0
+
+# 性能优化
+uvloop==0.19.0  # 仅在 Linux/macOS 上有效
