@@ -115,7 +115,16 @@ class AgentCoordinator:
                 logger.error("LLM service not available")
                 yield {
                     "type": "error",
-                    "message": "LLM服务不可用"
+                    "message": "LLM服务不可用：诊断智能体的LLM服务未初始化"
+                }
+                return
+            
+            # 确保LLM提供者可用
+            if not diagnosis_agent.llm_service.provider:
+                logger.error("LLM provider not available")
+                yield {
+                    "type": "error",
+                    "message": "LLM提供者不可用：Ollama客户端未初始化"
                 }
                 return
             
@@ -178,10 +187,14 @@ class AgentCoordinator:
             }
             
         except Exception as e:
-            logger.error("Stream processing failed", error=str(e), exception_type=type(e).__name__)
+            error_msg = str(e) or f"未知错误：{type(e).__name__}"
+            logger.error("Stream processing failed", error=error_msg, exception_type=type(e).__name__)
+            # 记录详细的堆栈跟踪
+            import traceback
+            logger.error("Stream processing stack trace", stack_trace=traceback.format_exc())
             yield {
                 "type": "error",
-                "message": f"处理失败: {str(e)}"
+                "message": f"处理失败: {error_msg}"
             }
     
     def _route_message(self, message: AgentMessage) -> Optional[BaseAgent]:

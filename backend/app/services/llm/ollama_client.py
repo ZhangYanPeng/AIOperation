@@ -19,13 +19,19 @@ class OllamaClient:
     def __init__(self, base_url: Optional[str] = None, timeout: Optional[int] = None):
         self.base_url = base_url or settings.ollama.base_url
         self.timeout = timeout or settings.ollama.timeout
+        self.read_timeout = getattr(settings.ollama, 'read_timeout', 600)
+        self.connect_timeout = getattr(settings.ollama, 'connect_timeout', 30)
         self.default_model = settings.ollama.default_model
         self.max_retries = settings.ollama.max_retries
         
-        # HTTP客户端配置
+        # HTTP客户端配置 - 使用更长的超时设置
         self.client = httpx.AsyncClient(
             base_url=self.base_url,
-            timeout=httpx.Timeout(self.timeout),
+            timeout=httpx.Timeout(
+                timeout=self.timeout,
+                read=self.read_timeout,  # 读取超时10分钟
+                connect=self.connect_timeout  # 连接超时30秒
+            ),
             limits=httpx.Limits(max_connections=10, max_keepalive_connections=5)
         )
     
@@ -141,46 +147,53 @@ class OllamaClient:
             chunk_count = 0
             buffer = ""
             
-            # 使用更激进的流式读取策略
-            async for raw_chunk in response.aiter_bytes(chunk_size=1024):
-                if raw_chunk:
-                    # 转换为字符串并添加到缓冲区
-                    chunk_str = raw_chunk.decode('utf-8', errors='ignore')
-                    buffer += chunk_str
-                    
-                    # 处理缓冲区中的完整行
-                    while '\n' in buffer:
-                        line, buffer = buffer.split('\n', 1)
-                        line = line.strip()
+            # 使用更激进的流式读取策略，增加超时处理
+            try:
+                async for raw_chunk in response.aiter_bytes(chunk_size=1024):
+                    if raw_chunk:
+                        # 转换为字符串并添加到缓冲区
+                        chunk_str = raw_chunk.decode('utf-8', errors='ignore')
+                        buffer += chunk_str
                         
-                        if line:
-                            line_count += 1
-                            try:
-                                data = json.loads(line)
-                                if "response" in data:
-                                    chunk = data["response"]
-                                    if chunk:  # 只返回非空内容
-                                        chunk_count += 1
-                                        print(f"🔥 OLLAMA: Yielding chunk {chunk_count}: '{chunk[:10]}...'")
+                        # 处理缓冲区中的完整行
+                        while '\n' in buffer:
+                            line, buffer = buffer.split('\n', 1)
+                            line = line.strip()
+                            
+                            if line:
+                                line_count += 1
+                                try:
+                                    data = json.loads(line)
+                                    if "response" in data:
+                                        chunk = data["response"]
+                                        if chunk:  # 只返回非空内容
+                                            chunk_count += 1
+                                            print(f"🔥 OLLAMA: Yielding chunk {chunk_count}: '{chunk[:10]}...'")
+                                            sys.stdout.flush()
+                                            sys.stderr.flush()
+                                            
+                                            logger.debug(f"Ollama yielding chunk {chunk_count}: '{chunk[:10]}...'")
+                                            # 强制刷新日志输出
+                                            sys.stdout.flush()
+                                            yield chunk
+                                            
+                                            # 强制交出控制权，确保立即发送
+                                            await asyncio.sleep(0)
+                                            
+                                    if data.get("done", False):
+                                        print(f"🔥 OLLAMA: Stream completed with done flag, total chunks: {chunk_count}")
                                         sys.stdout.flush()
-                                        sys.stderr.flush()
-                                        
-                                        logger.debug(f"Ollama yielding chunk {chunk_count}: '{chunk[:10]}...'")
-                                        # 强制刷新日志输出
-                                        sys.stdout.flush()
-                                        yield chunk
-                                        
-                                        # 强制交出控制权，确保立即发送
-                                        await asyncio.sleep(0)
-                                        
-                                if data.get("done", False):
-                                    print(f"🔥 OLLAMA: Stream completed with done flag, total chunks: {chunk_count}")
-                                    sys.stdout.flush()
-                                    logger.debug(f"Stream completed with done flag, total chunks: {chunk_count}")
-                                    return
-                            except json.JSONDecodeError as e:
-                                logger.warning(f"JSON decode error on line {line_count}: {e}")
-                                continue
+                                        logger.debug(f"Stream completed with done flag, total chunks: {chunk_count}")
+                                        return
+                                except json.JSONDecodeError as e:
+                                    logger.warning(f"JSON decode error on line {line_count}: {e}")
+                                    continue
+            except asyncio.TimeoutError:
+                logger.error("Stream response timeout")
+                raise Exception("ReadTimeout: 流式响应读取超时")
+            except Exception as e:
+                logger.error(f"Stream response read error: {e}")
+                raise Exception(f"ReadTimeout: {str(e)}")
             
             # 处理最后的缓冲区内容（如果有）
             if buffer.strip():
@@ -204,7 +217,11 @@ class OllamaClient:
             print(f"🔥 OLLAMA: Stream response error: {str(e)}")
             sys.stdout.flush()
             logger.error("Stream response error", error=str(e))
-            raise
+            # 重新抛出更明确的错误信息
+            if "timeout" in str(e).lower() or "ReadTimeout" in str(e):
+                raise Exception(f"ReadTimeout: Ollama流式响应超时 - {str(e)}")
+            else:
+                raise Exception(f"ReadTimeout: Ollama流式响应错误 - {str(e)}")
     
     async def chat(
         self,

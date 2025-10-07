@@ -62,7 +62,9 @@ class OllamaSettings(BaseSettings):
     
     base_url: str = Field(default="http://localhost:11434")
     default_model: str = Field(default="qwen2:7b")
-    timeout: int = Field(default=120)
+    timeout: int = Field(default=300)  # 增加到5分钟
+    read_timeout: int = Field(default=600)  # 读取超时10分钟
+    connect_timeout: int = Field(default=30)  # 连接超时30秒
     max_retries: int = Field(default=3)
 
 
@@ -89,7 +91,7 @@ class SecuritySettings(BaseSettings):
     rate_limit_enabled: bool = Field(default=True)
     rate_limit_requests: int = Field(default=100)
     rate_limit_window: int = Field(default=60)
-    cors_origins: List[str] = Field(default=["http://localhost:3000", "http://localhost:3001", "http://localhost:8080", "http://localhost:8001"])
+    cors_origins: List[str] = Field(default=["http://localhost:3000", "http://localhost:3001", "http://localhost:8080", "http://localhost:8000"])
 
 
 class ExecutionSettings(BaseSettings):

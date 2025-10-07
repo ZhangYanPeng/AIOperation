@@ -59,7 +59,15 @@ class BaseAgent(ABC):
         self.role = role
         self.name = name
         self.description = description
-        self.llm_service = get_llm_service()
+        
+        # 安全初始化 LLM 服务
+        try:
+            self.llm_service = get_llm_service()
+            logger.info(f"LLM service initialized for agent {agent_id}")
+        except Exception as e:
+            logger.error(f"Failed to initialize LLM service for agent {agent_id}", error=str(e))
+            self.llm_service = None
+            
         self.message_history: List[AgentMessage] = []
         self.tasks: Dict[str, AgentTask] = {}
     

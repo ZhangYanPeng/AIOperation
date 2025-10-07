@@ -7,7 +7,7 @@ from typing import Optional, AsyncGenerator
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.database import get_session, User
+from app.models.database import get_session, User, SessionStatus, MessageType
 from app.models.schemas.diagnosis import (
     DiagnosisSessionCreate, DiagnosisSessionResponse,
     SessionMessageCreate, SessionMessageResponse,
@@ -39,7 +39,7 @@ async def get_diagnosis_sessions(
             user_id=str(current_user.id),
             page=page,
             size=size,
-            status=status
+            status=SessionStatus(status) if status else None
         )
         
         return SessionListResponse(
@@ -51,7 +51,7 @@ async def get_diagnosis_sessions(
     except Exception as e:
         logger.error("Failed to get diagnosis sessions", error=str(e))
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=500,
             detail="获取会话列表失败"
         )
 
@@ -298,7 +298,7 @@ async def stream_diagnosis_chat_get(
             user_id=str(current_user.id),
             message_data=SessionMessageCreate(
                 content=message,
-                message_type=message_type
+                message_type=MessageType.USER
             )
         )
         
@@ -469,9 +469,19 @@ async def stream_diagnosis_chat(
                 print(f"🚀 POST SSE: Stream error: {str(e)}")
                 sys.stdout.flush()
                 logger.error("POST SSE stream diagnosis error", error=str(e))
+                
+                # 更详细的错误处理
+                error_message = str(e)
+                if 'ReadTimeout' in error_message or 'timeout' in error_message.lower():
+                    error_message = f"未知错误：ReadTimeout"
+                elif 'Connection' in error_message:
+                    error_message = f"连接错误：{error_message}"
+                else:
+                    error_message = f"未知错误：{error_message}"
+                
                 error_chunk = {
                     "type": "error",
-                    "message": f"处理失败: {str(e)}"
+                    "message": f"处理失败: {error_message}"
                 }
                 yield f"data: {json.dumps(error_chunk, ensure_ascii=False)}\n\n"
         
@@ -542,7 +552,7 @@ async def submit_execution_feedback(
                 user_id=str(current_user.id),
                 message_data=SessionMessageCreate(
                     content=response.content,
-                    message_type="assistant"
+                    message_type=MessageType.ASSISTANT
                 )
             )
         

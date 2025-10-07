@@ -48,5 +48,5 @@
     "@types/react": "^18.2.42",
     "@types/react-dom": "^18.2.17"
   },
-  "proxy": "http://localhost:8001"
+  "proxy": "http://localhost:8000"
 }

@@ -142,17 +142,32 @@ class OllamaProvider(LLMProvider):
         client = await self._get_client()
         
         try:
-            result = await client.generate(
-                prompt=prompt,
-                model=model,
-                system=system,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                stream=True,
-                **kwargs
-            )
-            async for chunk in result["response"]:
+            # 直接开始流式生成，不等待完整结果
+            model = model or client.default_model
+            
+            payload = {
+                "model": model,
+                "prompt": prompt,
+                "stream": True,
+                "options": {
+                    "temperature": temperature,
+                    **({"num_predict": max_tokens} if max_tokens else {}),
+                    **kwargs
+                }
+            }
+            
+            if system:
+                payload["system"] = system
+            
+            # 直接发起HTTP请求并开始流式处理
+            import httpx
+            response = await client.client.post("/api/generate", json=payload)
+            response.raise_for_status()
+            
+            # 立即开始处理流式响应，不等待缓冲
+            async for chunk in client._stream_response(response):
                 yield chunk
+                
         except Exception as e:
             logger.error("Ollama stream generate failed", error=str(e))
             raise
@@ -190,7 +205,12 @@ class LLMService:
     """统一的LLM服务"""
     
     def __init__(self, provider: Optional[LLMProvider] = None):
-        self.provider = provider or OllamaProvider()
+        try:
+            self.provider = provider or OllamaProvider()
+            logger.info("LLM service initialized successfully")
+        except Exception as e:
+            logger.error("Failed to initialize LLM service", error=str(e))
+            self.provider = None
     
     async def diagnose_problem(
         self,
@@ -199,6 +219,9 @@ class LLMService:
         model: Optional[str] = None
     ) -> str:
         """诊断问题"""
+        if not self.provider:
+            raise RuntimeError("LLM提供者未初始化")
+            
         system_prompt = """你是一个专业的运维工程师，擅长诊断和解决各种系统问题。
 请根据用户描述的问题，提供详细的分析和解决方案。
 你的回答应该包括：
@@ -231,6 +254,9 @@ class LLMService:
         model: Optional[str] = None
     ) -> AsyncGenerator[str, None]:
         """流式诊断问题"""
+        if not self.provider:
+            raise RuntimeError("LLM提供者未初始化")
+            
         system_prompt = """你是一个专业的运维工程师，擅长诊断和解决各种系统问题。
 请根据用户描述的问题，提供详细的分析和解决方案。
 你的回答应该包括：

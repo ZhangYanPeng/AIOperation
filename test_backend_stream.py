@@ -15,7 +15,7 @@ async def test_backend_stream():
             }
             
             response = await client.post(
-                "http://localhost:8001/api/v1/auth/login",
+                "http://localhost:8000/api/v1/auth/login",
                 json=auth_payload,
                 timeout=10.0
             )
@@ -31,7 +31,7 @@ async def test_backend_stream():
                 }
                 
                 response = await client.post(
-                    "http://localhost:8001/api/v1/auth/register",
+                    "http://localhost:8000/api/v1/auth/register",
                     json=register_payload,
                     timeout=10.0
                 )
@@ -42,7 +42,7 @@ async def test_backend_stream():
                 
                 # 重新登录
                 response = await client.post(
-                    "http://localhost:8001/api/v1/auth/login",
+                    "http://localhost:8000/api/v1/auth/login",
                     json=auth_payload,
                     timeout=10.0
                 )
@@ -62,7 +62,7 @@ async def test_backend_stream():
             }
             
             response = await client.post(
-                "http://localhost:8001/api/v1/diagnosis/sessions",
+                "http://localhost:8000/api/v1/diagnosis/sessions",
                 json=session_payload,
                 headers={"Authorization": f"Bearer {token}"},
                 timeout=10.0
@@ -85,7 +85,7 @@ async def test_backend_stream():
             }
             
             response = await client.post(
-                f"http://localhost:8001/api/v1/diagnosis/sessions/{session_id}/stream",
+                f"http://localhost:8000/api/v1/diagnosis/sessions/{session_id}/stream",
                 json=stream_payload,
                 headers={"Authorization": f"Bearer {token}"},
                 timeout=60.0
