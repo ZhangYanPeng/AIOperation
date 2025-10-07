@@ -91,11 +91,11 @@ def log_api_request(
         log_data["request_id"] = request_id
     
     if status_code >= 500:
-        logger.error("API request failed", **log_data)
+        logger.error(**log_data)
     elif status_code >= 400:
-        logger.warning("API request client error", **log_data)
+        logger.warning(**log_data)
     else:
-        logger.info("API request completed", **log_data)
+        logger.info(**log_data)
 
 
 def log_agent_activity(

@@ -41,12 +41,27 @@ async def login(
 ):
     """用户登录"""
     
+    # 添加调试日志
+    logger.info(f"Login attempt for username: {login_data.username}")
+    
     # 查找用户
     stmt = select(User).where(User.username == login_data.username)
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
     
-    if not user or not verify_password(login_data.password, user.password_hash):
+    if not user:
+        logger.warning(f"User not found: {login_data.username}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="用户名或密码错误"
+        )
+    
+    # 验证密码
+    password_valid = verify_password(login_data.password, user.password_hash)
+    logger.info(f"Password verification for {login_data.username}: {password_valid}")
+    
+    if not password_valid:
+        logger.warning(f"Invalid password for user: {login_data.username}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="用户名或密码错误"

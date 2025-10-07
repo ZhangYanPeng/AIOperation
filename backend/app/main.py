@@ -146,6 +146,17 @@ def setup_routes(app: FastAPI) -> None:
             "timestamp": time.time()
         }
     
+    # API健康检查 (在API路由下)
+    @app.get("/api/v1/health")
+    async def api_health_check():
+        """API健康检查端点"""
+        return {
+            "status": "healthy",
+            "service": settings.app_name,
+            "version": settings.app_version,
+            "timestamp": time.time()
+        }
+    
     # API路由
     app.include_router(api_router, prefix=settings.api.v1_prefix)
     

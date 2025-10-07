@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 from app.services.execution.command_executor import get_command_executor, CommandExecutor
 from app.services.execution.execution_models import ExecutionResult, ExecutionStatus, ExecutionStats
-from app.services.cache.redis_client import get_redis_client
+from app.services.cache.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ class ExecutionEngine:
     async def initialize(self):
         """初始化执行引擎"""
         self.executor = await get_command_executor()
-        self.redis_client = await get_redis_client()
+        self.redis_client = get_redis()
         logger.info("Execution engine initialized")
     
     async def execute_command(

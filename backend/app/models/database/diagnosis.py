@@ -61,7 +61,7 @@ class DiagnosisSession(BaseModel):
         nullable=True,
         comment="解决方案步骤"
     )
-    metadata = Column(
+    session_metadata = Column(
         JSON,
         nullable=True,
         comment="会话元数据"
@@ -105,7 +105,7 @@ class SessionMessage(BaseModel):
         nullable=False,
         comment="消息内容"
     )
-    metadata = Column(
+    message_metadata = Column(
         JSON,
         nullable=True,
         comment="消息元数据"

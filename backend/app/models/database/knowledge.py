@@ -1,7 +1,7 @@
 """
 知识库相关数据模型
 """
-from sqlalchemy import Column, String, Text, JSON, Integer, Index, Enum
+from sqlalchemy import Column, String, Text, JSON, Integer, Index, Enum, ForeignKey
 from sqlalchemy.orm import relationship
 from app.models.database.base import BaseModelWithSoftDelete
 import enum
@@ -77,7 +77,7 @@ class KnowledgeDocument(BaseModelWithSoftDelete):
         nullable=False,
         comment="文档状态"
     )
-    metadata = Column(
+    doc_metadata = Column(
         JSON,
         nullable=True,
         comment="文档元数据"
@@ -116,6 +116,7 @@ class KnowledgeChunk(BaseModelWithSoftDelete):
     
     document_id = Column(
         String(50),
+        ForeignKey("knowledge_documents.id"),
         nullable=False,
         index=True,
         comment="文档ID"
@@ -151,7 +152,7 @@ class KnowledgeChunk(BaseModelWithSoftDelete):
         nullable=True,
         comment="向量嵌入（存储向量ID）"
     )
-    metadata = Column(
+    chunk_metadata = Column(
         JSON,
         nullable=True,
         comment="分片元数据"

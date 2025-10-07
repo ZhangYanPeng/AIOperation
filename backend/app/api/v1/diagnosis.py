@@ -149,14 +149,17 @@ async def stream_diagnosis_chat(
         
         async def generate_stream():
             try:
+                logger.info(f"Starting stream diagnosis for session {session_id}")
                 async for chunk in diagnosis_service.process_stream_diagnosis(
                     session_id=session_id,
                     user_message=request_data.message,
                     context=request_data.context
                 ):
+                    logger.info(f"Yielding chunk: {chunk.get('type', 'unknown')}")
                     yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
                     
                 # 发送结束信号
+                logger.info("Stream diagnosis completed")
                 yield "data: [DONE]\n\n"
             except Exception as e:
                 logger.error("Stream diagnosis error", error=str(e))
@@ -168,11 +171,13 @@ async def stream_diagnosis_chat(
         
         return StreamingResponse(
             generate_stream(),
-            media_type="text/plain",
+            media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
                 "Connection": "keep-alive",
-                "Content-Type": "text/event-stream"
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                "Access-Control-Allow-Headers": "*"
             }
         )
         
@@ -246,4 +251,47 @@ async def submit_execution_feedback(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="处理反馈失败"
+        )
+
+
+@router.post("/sessions/{session_id}/test")
+async def test_diagnosis(
+    session_id: str,
+    request_data: StreamChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session)
+):
+    """测试诊断功能"""
+    import time
+    try:
+        logger.info(f"Test diagnosis request for session {session_id}: {request_data.message}")
+        
+        # 验证会话存在
+        session = await diagnosis_service.get_session(
+            db=db,
+            session_id=session_id,
+            user_id=str(current_user.id)
+        )
+        
+        if not session:
+            raise HTTPException(
+                status_code=404,
+                detail="会话不存在"
+            )
+        
+        # 简单返回测试响应
+        return {
+            "status": "success",
+            "message": f"收到消息: {request_data.message}",
+            "session_id": session_id,
+            "timestamp": time.time()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Test diagnosis failed", error=str(e))
+        raise HTTPException(
+            status_code=500,
+            detail=f"测试失败: {str(e)}"
         )

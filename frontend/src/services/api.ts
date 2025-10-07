@@ -38,7 +38,7 @@ api.interceptors.response.use(
             refresh_token: refreshToken,
           });
 
-          const { access_token } = response.data.data;
+          const { access_token } = response.data; // 后端直接返回数据
           localStorage.setItem('access_token', access_token);
 
           // 重试原请求

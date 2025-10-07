@@ -16,7 +16,7 @@ class KafkaClient:
     """Kafka异步客户端"""
     
     def __init__(self):
-        self.bootstrap_servers = settings.KAFKA_BOOTSTRAP_SERVERS
+        self.bootstrap_servers = settings.kafka.bootstrap_servers
         self.producer: Optional[AIOKafkaProducer] = None
         self.consumers: Dict[str, AIOKafkaConsumer] = {}
         self._producer_started = False

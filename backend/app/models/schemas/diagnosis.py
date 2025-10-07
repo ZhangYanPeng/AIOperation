@@ -1,11 +1,12 @@
 """
 诊断会话相关的数据模式
 """
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Union
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from app.models.database.diagnosis import SessionStatus, MessageType
 from app.models.database.execution import ExecutionStatus, ActionType
+import uuid
 
 
 class DiagnosisSessionCreate(BaseModel):
@@ -25,6 +26,14 @@ class DiagnosisSessionResponse(BaseModel):
     created_at: datetime = Field(..., description="创建时间")
     updated_at: datetime = Field(..., description="更新时间")
     
+    @field_validator('id', mode='before')
+    @classmethod
+    def convert_uuid_to_str(cls, v: Union[str, uuid.UUID]) -> str:
+        """将UUID转换为字符串"""
+        if isinstance(v, uuid.UUID):
+            return str(v)
+        return v
+    
     class Config:
         from_attributes = True
 
@@ -41,13 +50,22 @@ class SessionMessageResponse(BaseModel):
     session_id: str = Field(..., description="会话ID")
     message_type: MessageType = Field(..., description="消息类型")
     content: str = Field(..., description="消息内容")
-    metadata: Optional[Dict[str, Any]] = Field(None, description="消息元数据")
+    metadata: Optional[Dict[str, Any]] = Field(None, description="消息元数据", alias="message_metadata")
     token_count: Optional[int] = Field(None, description="Token数量")
     model_name: Optional[str] = Field(None, description="模型名称")
     created_at: datetime = Field(..., description="创建时间")
     
+    @field_validator('id', 'session_id', mode='before')
+    @classmethod
+    def convert_uuid_to_str(cls, v: Union[str, uuid.UUID]) -> str:
+        """将UUID转换为字符串"""
+        if isinstance(v, uuid.UUID):
+            return str(v)
+        return v
+    
     class Config:
         from_attributes = True
+        populate_by_name = True  # 允许使用字段名和别名
 
 
 class StreamChatRequest(BaseModel):
@@ -77,6 +95,14 @@ class ExecutionStepResponse(BaseModel):
     error_message: Optional[str] = Field(None, description="错误信息")
     duration_ms: Optional[int] = Field(None, description="执行耗时")
     created_at: datetime = Field(..., description="创建时间")
+    
+    @field_validator('id', 'session_id', mode='before')
+    @classmethod
+    def convert_uuid_to_str(cls, v: Union[str, uuid.UUID]) -> str:
+        """将UUID转换为字符串"""
+        if isinstance(v, uuid.UUID):
+            return str(v)
+        return v
     
     class Config:
         from_attributes = True
