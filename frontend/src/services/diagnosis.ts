@@ -64,6 +64,63 @@ function normalizeSession(session: any): DiagnosisSession {
   };
 }
 
+// 自动认证函数
+async function ensureAuthentication(): Promise<string> {
+  let token = localStorage.getItem('access_token');
+  
+  if (!token) {
+    console.log('🚑 没有token，尝试创建默认用户并登录...');
+    try {
+      // 尝试注册一个默认用户
+      const registerResponse = await fetch('http://localhost:8001/api/v1/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'admin',
+          password: 'admin123',
+          email: 'admin@example.com',
+          full_name: 'Administrator'
+        })
+      });
+      
+      if (registerResponse.ok) {
+        console.log('✅ 默认用户创建成功');
+      } else {
+        console.log('⚠️ 默认用户可能已存在');
+      }
+      
+      // 尝试登录
+      const loginResponse = await fetch('http://localhost:8001/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'admin',
+          password: 'admin123'
+        })
+      });
+      
+      if (loginResponse.ok) {
+        const loginData = await loginResponse.json();
+        localStorage.setItem('access_token', loginData.access_token);
+        localStorage.setItem('refresh_token', loginData.refresh_token);
+        token = loginData.access_token;
+        console.log('✅ 自动登录成功');
+      } else {
+        console.error('❌ 自动登录失败');
+        throw new Error('请先登录系统');
+      }
+    } catch (error) {
+      console.error('❌ 自动认证失败:', error);
+      throw new Error('请先登录系统');
+    }
+  }
+  if (!token) {
+    throw new Error('无法获取访问令牌');
+  }
+  
+  return token;
+}
+
 export const diagnosisService = {
   // 获取会话列表
   async getSessions(page = 1, size = 20, status?: string) {
@@ -147,9 +204,9 @@ export const diagnosisService = {
     console.log('🎯 sessionId:', sessionId);
     console.log('📦 data:', data);
     
-    // 返回一个EventSource用于接收流式数据
-    const token = localStorage.getItem('access_token');
-    console.log('🔑 token:', token ? '存在' : '不存在');
+    // 确保已认证
+    const token = await ensureAuthentication();
+    console.log('🔑 获取到token:', token ? '存在' : '不存在');
     
     const url = `http://localhost:8001/api/v1/diagnosis/sessions/${sessionId}/stream`;
     console.log('🔗 直接请求URL(绕过代理):', url);

@@ -2,6 +2,7 @@
 大模型服务抽象层
 提供统一的LLM接口
 """
+import asyncio
 from abc import ABC, abstractmethod
 from typing import Dict, List, Optional, AsyncGenerator, Any
 from enum import Enum
@@ -259,9 +260,24 @@ class LLMService:
                 max_tokens=2000
             ):
                 token_count += 1
-                yield chunk
+                if chunk.strip():  # 只处理非空内容
+                    # 多重方式强制输出日志
+                    print(f"💬 LLM_SERVICE PRINT: Token {token_count}: '{chunk[:10]}...'")
+                    import sys
+                    sys.stdout.flush()
+                    sys.stderr.flush()
+                    
+                    logger.debug(f"LLM yielding token {token_count}: '{chunk[:10]}...'")
+                    # 强制刷新日志输出
+                    sys.stdout.flush()
+                    yield chunk
+                    # 强制交出控制权
+                    await asyncio.sleep(0)
                 
             logger.info("Stream diagnosis completed", total_tokens=token_count)
+            # 强制刷新日志输出
+            import sys
+            sys.stdout.flush()
                 
         except Exception as e:
             logger.error("Stream diagnosis failed", error=str(e), exception_type=type(e).__name__)
