@@ -42,6 +42,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
   const [inputValue, setInputValue] = useState('');
   const [loading, setLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  const [forceUpdate, setForceUpdate] = useState(0); // 强制重新渲染
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -282,22 +283,35 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
                   
                 case 'token':
                   console.log('🔢 收到token:', event.token);
+                  console.log('🔢 当前assistantContent长度:', assistantContent.length);
+                  
                   // 第一次收到token时，表示思考阶段结束
                   if (isThinking) {
+                    console.log('🔄 切换到token输出阶段');
                     isThinking = false;
                     assistantContent = ''; // 清空内容，开始输出实际回复
                   }
                   
                   assistantContent += event.token || '';
+                  console.log('🔢 更新后assistantContent:', assistantContent);
+                  console.log('🔢 查找流式消息ID:', streamingMessageId);
                   
                   // 实时更新流式消息的内容
-                  setMessages(prev => 
-                    prev.map(msg => 
-                      msg.id === streamingMessageId
-                        ? { ...msg, content: assistantContent }
-                        : msg
-                    )
-                  );
+                  setMessages(prev => {
+                    console.log('🔢 当前消息列表:', prev.map(m => ({ id: m.id, content: m.content?.substring(0, 50) + '...', isStreaming: m.isStreaming })));
+                    const updated = prev.map(msg => {
+                      if (msg.id === streamingMessageId) {
+                        console.log('🔢 找到并更新流式消息:', msg.id, '新内容长度:', assistantContent.length);
+                        return { ...msg, content: assistantContent };
+                      }
+                      return msg;
+                    });
+                    console.log('🔢 更新后的消息列表:', updated.map(m => ({ id: m.id, content: m.content?.substring(0, 50) + '...', isStreaming: m.isStreaming })));
+                    return updated;
+                  });
+                  
+                  // 强制重新渲染
+                  setForceUpdate(prev => prev + 1);
                   break;
                   
                 case 'action_plan':
