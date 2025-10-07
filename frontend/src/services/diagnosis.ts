@@ -72,7 +72,7 @@ async function ensureAuthentication(): Promise<string> {
     console.log('🚑 没有token，尝试创建默认用户并登录...');
     try {
       // 尝试注册一个默认用户
-      const registerResponse = await fetch('http://localhost:8001/api/v1/auth/register', {
+      const registerResponse = await fetch('http://localhost:8000/api/v1/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -90,7 +90,7 @@ async function ensureAuthentication(): Promise<string> {
       }
       
       // 尝试登录
-      const loginResponse = await fetch('http://localhost:8001/api/v1/auth/login', {
+      const loginResponse = await fetch('http://localhost:8000/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -208,13 +208,13 @@ export const diagnosisService = {
     const token = await ensureAuthentication();
     console.log('🔑 获取到token:', token ? '存在' : '不存在');
     
-    const url = `http://localhost:8001/api/v1/diagnosis/sessions/${sessionId}/stream`;
+    const url = `http://localhost:8000/api/v1/diagnosis/sessions/${sessionId}/stream`;
     console.log('🔗 直接请求URL(绕过代理):', url);
     
     // 先测试基本连接
     console.log('🔍 正在测试基本连接...');
     try {
-      const testResponse = await fetch('http://localhost:8001/api/v1/health', {
+      const testResponse = await fetch('http://localhost:8000/api/v1/health', {
         method: 'GET',
         headers: { 'Authorization': `Bearer ${token}` }
       });
@@ -239,15 +239,22 @@ export const diagnosisService = {
       response = await Promise.race([
         fetch(url, requestOptions),
         new Promise((_, reject) => 
-          setTimeout(() => reject(new Error('请求超时')), 30000)
+          setTimeout(() => reject(new Error('请求超时 (5分钟)')), 300000)  // 增加到5分钟
         )
       ]) as Response;
       console.log('📨 fetch响应:', response);
       console.log('📊 响应状态:', response.status, response.statusText);
       console.log('📋 响应头:', Object.fromEntries(response.headers.entries()));
-    } catch (fetchError) {
+    } catch (fetchError: any) {
       console.error('❌ fetch请求失败:', fetchError);
-      throw fetchError;
+      // 更详细的错误处理
+      if (fetchError.message?.includes('ReadTimeout') || fetchError.message?.includes('timeout')) {
+        throw new Error('服务器处理超时，请稍后重试');
+      } else if (fetchError.message?.includes('Network')) {
+        throw new Error('网络连接失败，请检查网络状态');
+      } else {
+        throw fetchError;
+      }
     }
 
     if (!response.ok) {

@@ -164,7 +164,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
     setMessages(prev => [...prev, testMessage]);
     
     try {
-      const response = await fetch('http://localhost:8001/api/v1/diagnosis/test-ollama-stream', {
+      const response = await fetch('http://localhost:8000/api/v1/diagnosis/test-ollama-stream', {
         method: 'GET',
         headers: {
           'Accept': 'text/event-stream',

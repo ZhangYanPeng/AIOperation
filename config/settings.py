@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     MODEL_MAX_TOKENS: int = 2000
     ENABLE_STREAMING: bool = True
     
+    # 超时配置 - 增加超时时间以解决ReadTimeout问题
+    OLLAMA_TIMEOUT: int = 300  # 总超时时间5分钟
+    OLLAMA_READ_TIMEOUT: int = 600  # 读取超时10分钟
+    OLLAMA_CONNECT_TIMEOUT: int = 30  # 连接超时30秒
+    
     # Chroma 向量数据库配置
     CHROMA_HOST: str = "localhost"
     CHROMA_PORT: int = 8001
