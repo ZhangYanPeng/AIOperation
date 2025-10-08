@@ -161,7 +161,9 @@ class EnhancedVectorService:
                 # 取前5个最相关的节点
                 top_related = sorted_indices[:5]
                 node.relationships = [nodes[j].id for j in top_related]
-                
+        
+        except Exception as e:
+            logger.error("Failed to compute relationships", error=str(e))
     
     async def search(
         self,
@@ -351,7 +353,9 @@ class EnhancedVectorService:
                 return 0.6
             else:  # 1年以上
                 return 0.4
-                
+        except Exception as e:
+            logger.error("Failed to calculate temporal relevance", error=str(e))
+            return 0.5  # 默认评分
     
     def _combine_similarity_scores(
         self, 
@@ -482,6 +486,7 @@ class EnhancedVectorService:
         # 生成改进建议
         evaluation["recommendations"] = self._generate_improvement_recommendations(evaluation)
         
+        return evaluation
     
     def _evaluate_completeness(self, node: KnowledgeNode) -> float:
         """评估完整性"""

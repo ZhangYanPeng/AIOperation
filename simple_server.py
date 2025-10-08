@@ -9,7 +9,7 @@ import json
 import urllib.parse
 from datetime import datetime
 
-PORT = 8000
+PORT = 8001
 
 class DiagnosisHandler(http.server.SimpleHTTPRequestHandler):
     

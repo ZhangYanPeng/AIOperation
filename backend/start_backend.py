@@ -19,15 +19,15 @@ if __name__ == "__main__":
     
     print("🚀 启动运维智能诊断系统后端...")
     print("📍 访问地址:")
-    print("   - 主页: http://localhost:8000")
-    print("   - API文档: http://localhost:8000/docs") 
-    print("   - 健康检查: http://localhost:8000/health")
+    print("   - 主页: http://localhost:8001")
+    print("   - API文档: http://localhost:8001/docs") 
+    print("   - 健康检查: http://localhost:8001/health")
     
     try:
         uvicorn.run(
             "app.main:app",
             host="0.0.0.0",
-            port=8000,
+            port=8001,
             reload=True,
             log_level="info"
         )
