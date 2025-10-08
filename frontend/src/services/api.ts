@@ -2,7 +2,7 @@ import axios, { AxiosResponse } from 'axios';
 
 // 创建axios实例
 const api = axios.create({
-  baseURL: process.env.REACT_APP_API_URL || 'http://localhost:8001/api/v1',
+  baseURL: process.env.REACT_APP_API_URL || 'http://localhost:8000/api/v1',
   timeout: 300000, // 增加到5分钟以解决ReadTimeout问题
 });
 
@@ -17,7 +17,7 @@ api.interceptors.request.use(
         console.log('🚑 API请求缺少token，尝试自动认证...');
         
         // 尝试注册默认用户
-        const registerResponse = await fetch('http://localhost:8001/api/v1/auth/register', {
+        const registerResponse = await fetch('http://localhost:8000/api/v1/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -29,7 +29,7 @@ api.interceptors.request.use(
         });
         
         // 尝试登录
-        const loginResponse = await fetch('http://localhost:8001/api/v1/auth/login', {
+        const loginResponse = await fetch('http://localhost:8000/api/v1/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

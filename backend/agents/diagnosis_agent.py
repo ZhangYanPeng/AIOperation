@@ -149,6 +149,42 @@ class DiagnosisAgent(BaseAgent):
             metadata=response_metadata
         )
     
+    async def _handle_collaboration_response(self, message: AgentMessage) -> AgentMessage:
+        """处理协作响应"""
+        collaboration_data = message.metadata.get("collaboration_result", {})
+        agent_id = message.sender
+        
+        response_content = f"收到来自{agent_id}的协作响应"
+        response_metadata = {
+            "collaboration_processed": True,
+            "agent_id": agent_id,
+            "result": collaboration_data
+        }
+        
+        return await self.send_message(
+            receiver=message.sender,
+            content=response_content,
+            message_type="collaboration_ack",
+            metadata=response_metadata
+        )
+    
+    async def _handle_execution_complete(self, message: AgentMessage) -> AgentMessage:
+        """处理执行完成消息"""
+        execution_data = message.metadata.get("execution_result", {})
+        
+        response_content = "执行完成，正在分析结果..."
+        response_metadata = {
+            "execution_processed": True,
+            "result": execution_data
+        }
+        
+        return await self.send_message(
+            receiver=message.sender,
+            content=response_content,
+            message_type="execution_ack",
+            metadata=response_metadata
+        )
+    
     # 任务处理器实现
     
     async def _diagnose_problem_task(self, task: AgentTask) -> Dict[str, Any]:
@@ -370,3 +406,57 @@ class DiagnosisAgent(BaseAgent):
         )
         
         return rollback
+
+    async def _collaborative_diagnosis(
+        self, 
+        session_id: str, 
+        problem_description: str, 
+        context: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """协作诊断 - 逐步引导式诊断的核心方法"""
+        try:
+            # 检查是否是首次诊断
+            is_initial = context.get('previous_steps') is None or len(context.get('previous_steps', [])) == 0
+            
+            if is_initial:
+                # 首次诊断，使用LLM服务生成下一步建议
+                next_step_data = await self.llm_service.generate_next_step(
+                    problem_description=problem_description,
+                    context=None  # 首次诊断不需要上下文
+                )
+                
+                return {
+                    "type": "next_step",
+                    "analysis": next_step_data.get("analysis", ""),
+                    "step": next_step_data.get("next_step", {}),
+                    "confidence": next_step_data.get("confidence", 0.8),
+                    "status": next_step_data.get("status", "continue"),
+                    "summary": f"逐步诊断开始：{next_step_data.get('analysis', '')[:50]}..."
+                }
+            else:
+                # 后续诊断，基于上一步的执行结果
+                next_step_data = await self.llm_service.generate_next_step(
+                    problem_description=problem_description,
+                    context=context
+                )
+                
+                return {
+                    "type": "next_step",
+                    "analysis": next_step_data.get("analysis", ""), 
+                    "step": next_step_data.get("next_step", {}),
+                    "confidence": next_step_data.get("confidence", 0.8),
+                    "status": next_step_data.get("status", "continue"),
+                    "summary": f"基于执行结果的下一步：{next_step_data.get('analysis', '')[:50]}..."
+                }
+                
+        except Exception as e:
+            logger.error("Collaborative diagnosis failed", error=str(e))
+            # 返回错误信息
+            return {
+                "type": "error",
+                "analysis": f"诊断过程出现错误: {str(e)}",
+                "step": {},
+                "confidence": 0.0,
+                "status": "error",
+                "summary": f"诊断失败: {str(e)}"
+            }

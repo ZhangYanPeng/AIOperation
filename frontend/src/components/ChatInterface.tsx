@@ -41,6 +41,117 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [loading, setLoading] = useState(false);
+  
+  // 格式化旧的action_plan响应为显示内容
+  const formatActionPlanContent = (event: any): string => {
+    const analysis = event.analysis || '正在分析问题...';
+    const nextSteps = event.next_steps || [];
+    
+    let content = `🔍 问题分析：${analysis}\n\n`;
+    
+    if (nextSteps.length > 0) {
+      // 为适应逐步引导式诊断，只显示第一个步骤
+      const firstStep = nextSteps[0];
+      content += '🎯 下一步操作：\n';
+      const desc = firstStep.description || '未知步骤';
+      const actionType = firstStep.action_type === 'auto_execution' ? '⚙️ 自动执行' : '📝 手动执行';
+      content += `${desc}\n\n`;
+      content += `${actionType}`;
+      if (firstStep.command) {
+        content += `
+
+💻 执行命令：
+\`\`\`
+${firstStep.command}
+\`\`\`
+`;
+      }
+      if (firstStep.tips) {
+        content += `\n💡 提示：${firstStep.tips}\n`;
+      }
+      content += '\n👉 **请按照上述步骤执行，然后输入执行结果或新问题**';
+    }
+    
+    return content;
+  };
+  
+  const formatNextStepContent = (event: any): string => {
+    const analysis = event.analysis || '正在分析问题...';
+    const step = event.step || {};
+    
+    let content = `🔍 问题分析：${analysis}\n\n`;
+    
+    if (step.description) {
+      content += '🎯 下一步操作：\n';
+      content += `${step.description}\n\n`;
+      
+      const actionType = step.action_type === 'auto_execution' ? '⚙️ 自动执行' : '📝 手动执行';
+      content += `${actionType}`;
+      
+      if (step.command) {
+        content += `
+
+💻 执行命令：
+\`\`\`
+${step.command}
+\`\`\`
+`;
+      }
+      
+      if (step.tips) {
+        content += `\n💡 提示：${step.tips}\n`;
+      }
+      
+      content += '\n👉 **请按照上述步骤执行，然后输入执行结果或新问题**';
+    }
+    
+    return content;
+  };
+
+  // 智能识别执行结果（简化版：已有会话中的后续输入都是执行结果）
+  const detectExecutionResult = (content: string, messages: Message[]): boolean => {
+    // 获取最后一个助手消息
+    const lastAssistantMessage = messages.filter(m => m.type === 'assistant').pop();
+    
+    // 如果没有助手消息，说明是第一次交互，不是执行结果
+    if (!lastAssistantMessage) {
+      return false;
+    }
+    
+    // 检查助手消息是否包含步骤指导
+    const hasStepGuidance = lastAssistantMessage.content.includes('👉 **请按照上述步骤执行') ||
+                           lastAssistantMessage.content.includes('下一步操作') ||
+                           lastAssistantMessage.content.includes('执行命令');
+    
+    console.log('🔍 执行结果检测:', {
+      userInput: content,
+      hasAssistantMessage: !!lastAssistantMessage,
+      hasStepGuidance: hasStepGuidance,
+      result: hasStepGuidance // 简化逻辑：有步骤指导就认为后续输入是执行结果
+    });
+    
+    // 简化逻辑：如果上一条消息包含步骤指导，就认为用户输入是执行结果
+    return hasStepGuidance;
+  };
+  
+  // 构建会话上下文
+  const buildSessionContext = (messages: Message[], lastAssistantMessage?: Message) => {
+    const userMessages = messages.filter(m => m.type === 'user');
+    const assistantMessages = messages.filter(m => m.type === 'assistant');
+    
+    return {
+      step_count: assistantMessages.length, // 当前步骤数
+      original_problem: userMessages[0]?.content || '', // 初始问题
+      previous_steps: assistantMessages.map((msg, index) => ({
+        step_number: index + 1,
+        analysis: msg.content.split('\n\n')[0] || '',
+        action: msg.content,
+        timestamp: msg.timestamp
+      })),
+      last_step_metadata: lastAssistantMessage?.metadata || {},
+      conversation_length: messages.length
+    };
+  };
   const [streaming, setStreaming] = useState(false);
   const [forceUpdate, setForceUpdate] = useState(0); // 强制重新渲染
   const [streamingContent, setStreamingContent] = useState<string>(''); // 流式内容
@@ -60,7 +171,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
         inputRef.current.focus();
       }
       
-      console.log('🔍 状态检查:', { streaming, loading, inputDisabled: isBlocked });
+      // 移除频繁的状态检查日志以避免控制台污染
+      // console.log('🔍 状态检查:', { streaming, loading, inputDisabled: isBlocked });
     };
     
     // 每500ms检查一次状态
@@ -206,7 +318,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
     setMessages(prev => [...prev, testMessage]);
     
     try {
-      const response = await fetch('http://localhost:8001/api/v1/diagnosis/test-ollama-stream', {
+      const response = await fetch('http://localhost:8000/api/v1/diagnosis/test-ollama-stream', {
         method: 'GET',
         headers: {
           'Accept': 'text/event-stream',
@@ -375,11 +487,27 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
     let streamCompleted = false;  // 提前声明完成标志
 
     try {
+      // 智能识别消息类型和上下文
+      const isExecutionResult = detectExecutionResult(userMessage.content, messages);
+      const lastAssistantMessage = messages.filter(m => m.type === 'assistant').pop();
+      const sessionContext = buildSessionContext(messages, lastAssistantMessage);
+      
+      console.log('🧠 消息类型识别结果:', {
+        userInput: userMessage.content,
+        isExecutionResult: isExecutionResult,
+        messageType: isExecutionResult ? 'execution_result' : 'user',
+        sessionContext: sessionContext
+      });
+      
       const request: StreamChatRequest = {
         message: userMessage.content,
-        message_type: 'user',
+        message_type: isExecutionResult ? 'execution_result' : 'user',
         context: {
-          timestamp: new Date().toISOString()
+          timestamp: new Date().toISOString(),
+          is_execution_result: isExecutionResult,
+          session_context: sessionContext,
+          last_step: lastAssistantMessage?.metadata?.next_step || null,
+          step_count: sessionContext.step_count || 0
         }
       };
 
@@ -423,7 +551,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
         noDataTimeout = setTimeout(() => {
           console.log('⏰ 流式响应超时，强制结束');
           streamCompleted = true;
-        }, 30000);  // 30秒超时
+        }, 300000);  // 5分钟超时（适配LLM响应时间）
       };
       
       resetTimeout();  // 初始设置超时
@@ -512,10 +640,47 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
                     break;
                     
                   case 'action_plan':
-                    console.log('📅 收到执行计划 (实时):', event.execution_steps);
-                    if (event.execution_steps) {
-                      executionSteps = event.execution_steps;
+                    console.log('🎯 收到完整计划 (实时):', event);
+                    // 为兼容性，处理旧的action_plan格式
+                    const actionPlanContent = formatActionPlanContent(event);
+                    assistantContent = actionPlanContent;
+                    setStreamingContent(assistantContent); // 更新流式内容
+                    // 也处理执行步骤
+                    if (event.next_steps && Array.isArray(event.next_steps)) {
+                      event.next_steps.forEach((step: any) => {
+                        executionSteps.push({
+                          step_id: step.step_id || `step_${Date.now()}`,
+                          description: step.description || '未知步骤',
+                          command: step.command || '',
+                          type: step.action_type || 'manual',
+                          tips: step.tips || ''
+                        });
+                      });
                     }
+                    break;
+
+                case 'next_step':
+                    console.log('🎯 收到下一步建议 (实时):', event);
+                    // 根据逐步引导式诊断架构，显示下一步具体操作
+                    const nextStepContent = formatNextStepContent(event);
+                    
+                    // 更新消息内容为下一步建议
+                    assistantContent = nextStepContent;
+                    setStreamingContent(assistantContent);
+                    setMessages(prev => 
+                      prev.map(msg => 
+                        msg.id === currentStreamingMessageId
+                          ? { 
+                              ...msg, 
+                              content: assistantContent,
+                              metadata: { 
+                                next_step: event,
+                                step_count: event.session_context?.step_count || 1
+                              }
+                            }
+                          : msg
+                      )
+                    );
                     break;
                     
                   case 'complete':
@@ -549,7 +714,15 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
                     break;
                     
                   default:
-                    console.warn('⚠️ 未知事件类型 (实时):', event.type, event);
+                    // 处理没有type字段的原始token数据
+                    if (event.content && typeof event.content === 'string') {
+                      console.log('🔤 收到原始token:', event.content);
+                      // 将其视为token流数据处理
+                      assistantContent += event.content;
+                      setStreamingContent(assistantContent);
+                    } else {
+                      console.warn('⚠️ 未知事件类型 (实时):', event.type, event);
+                    }
                 }
               } catch (e) {
                 console.warn('⚠️ 解析流式数据失败 (实时):', e, '原始数据:', data);

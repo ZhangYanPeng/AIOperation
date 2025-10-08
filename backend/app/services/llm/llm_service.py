@@ -253,26 +253,73 @@ class LLMService:
         context: Optional[Dict[str, Any]] = None,
         model: Optional[str] = None
     ) -> AsyncGenerator[str, None]:
-        """流式诊断问题"""
+        """流式诊断问题 - 逐步引导式"""
         if not self.provider:
             raise RuntimeError("LLM提供者未初始化")
-            
-        system_prompt = """你是一个专业的运维工程师，擅长诊断和解决各种系统问题。
-请根据用户描述的问题，提供详细的分析和解决方案。
-你的回答应该包括：
-1. 问题分析
-2. 可能的原因
-3. 排查步骤
-4. 解决方案
-5. 预防措施
+        
+        # 检查是否是首次诊断还是基于反馈的后续步骤
+        is_initial_diagnosis = context is None or context.get('previous_steps') is None
+        
+        if is_initial_diagnosis:
+            # 首次诊断：只分析问题并给出下一步
+            system_prompt = """你是一个专业的运维工程师，擅长逐步诊断系统问题。
+
+重要：你需要采用逐步引导的方式，不要一次性给出完整的解决方案！
+
+请根据用户描述的问题：
+1. 简要分析问题的可能原因
+2. 给出ONE个具体的下一步排查建议
+3. 明确说明这一步是否可以自动执行
+
+格式要求：
+- 分析要简洁，重点突出最可能的原因
+- 下一步建议要具体明确，包含具体的命令或操作
+- 如果可以自动执行，请说明"建议自动执行"
+- 如果需要人工执行，请说明"建议人工执行"并给出详细步骤
 
 请用中文回答，语言要专业且易懂。"""
-        
-        if context:
-            context_str = "\n".join([f"{k}: {v}" for k, v in context.items()])
-            prompt = f"系统上下文信息：\n{context_str}\n\n问题描述：{problem_description}"
+            
+            if context:
+                context_str = "\n".join([f"{k}: {v}" for k, v in context.items()])
+                prompt = f"系统上下文信息：\n{context_str}\n\n问题描述：{problem_description}"
+            else:
+                prompt = f"问题描述：{problem_description}"
         else:
-            prompt = f"问题描述：{problem_description}"
+            # 基于执行结果的后续诊断
+            system_prompt = """你是一个专业的运维工程师，正在进行逐步诊断。
+
+根据上一步的执行结果，请：
+1. 分析执行结果的含义
+2. 给出ONE个具体的下一步建议
+3. 说明该步骤是否可以自动执行
+
+如果问题已经解决或定位，请明确说明"问题已解决"或"问题已定位"。
+
+请用中文回答，保持逐步引导的风格。"""
+            
+            if context is not None:
+                previous_steps = context.get('previous_steps', [])
+                last_result = context.get('last_execution_result', {})
+            else:
+                previous_steps = []
+                last_result = {}
+            
+            steps_history = "\n".join([
+                f"步骤{i+1}: {step['description']} -> 结果: {step.get('result', '未执行')}"
+                for i, step in enumerate(previous_steps)
+            ])
+            
+            prompt = f"""原始问题：{problem_description}
+
+已执行的步骤：
+{steps_history}
+
+最新执行结果：
+命令：{last_result.get('command', '')}
+输出：{last_result.get('output', '')}
+错误：{last_result.get('error', '无')}
+
+请基于以上信息给出下一步建议："""
         
         logger.info("Starting stream diagnosis", model=model or ModelType.QWEN2)
         
@@ -317,6 +364,9 @@ class LLMService:
         model: Optional[str] = None
     ) -> str:
         """分析执行结果"""
+        if not self.provider:
+            raise RuntimeError("LLM提供者未初始化")
+            
         system_prompt = """你是一个专业的运维工程师，擅长分析命令执行结果。
 请根据提供的命令、输出和错误信息，提供详细的分析。
 你的回答应该包括：
@@ -345,6 +395,9 @@ class LLMService:
         model: Optional[str] = None
     ) -> List[Dict[str, str]]:
         """生成执行步骤"""
+        if not self.provider:
+            raise RuntimeError("LLM提供者未初始化")
+            
         system_prompt = """你是一个专业的运维工程师，需要根据问题分析生成具体的执行步骤。
 请以JSON格式输出步骤列表，每个步骤包含：
 - description: 步骤描述
@@ -385,6 +438,9 @@ class LLMService:
         model: Optional[str] = None
     ) -> str:
         """带上下文的对话"""
+        if not self.provider:
+            raise RuntimeError("LLM提供者未初始化")
+            
         return await self.provider.chat(
             messages=messages,
             model=model or ModelType.QWEN2,
@@ -398,6 +454,9 @@ class LLMService:
         model: Optional[str] = None
     ) -> AsyncGenerator[str, None]:
         """流式带上下文的对话"""
+        if not self.provider:
+            raise RuntimeError("LLM提供者未初始化")
+            
         async for chunk in self.provider.stream_chat(
             messages=messages,
             model=model or ModelType.QWEN2,
@@ -405,6 +464,118 @@ class LLMService:
             max_tokens=2000
         ):
             yield chunk
+    
+    async def generate_next_step(
+        self,
+        problem_description: str,
+        context: Optional[Dict[str, Any]] = None,
+        model: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """生成下一步建议 — 逐步引导式诊断的核心方法"""
+        if not self.provider:
+            raise RuntimeError("LLM提供者未初始化")
+        
+        # 检查是否是首次诊断
+        is_initial = context is None or context.get('previous_steps') is None
+        
+        if is_initial:
+            system_prompt = """你是一个专业的运维工程师。请采用逐步引导的方式诊断问题。
+
+请回复 JSON 格式：
+{
+  "analysis": "简要问题分析",
+  "next_step": {
+    "description": "下一步具体操作描述",
+    "command": "具体命令（如需要）",
+    "execution_type": "auto",  // auto 或 manual
+    "tips": "执行说明和注意事项"
+  },
+  "confidence": 0.8,
+  "status": "continue"  // continue 或 resolved
+}"""
+            
+            prompt = f"问题描述：{problem_description}\n\n请给出下一步排查建议："
+        else:
+            system_prompt = """你是一个专业的运维工程师，正在进行逐步诊断。
+
+根据执行结果，请给出下一步建议。回复 JSON 格式：
+{
+  "analysis": "对执行结果的分析",
+  "next_step": {
+    "description": "下一步具体操作描述",
+    "command": "具体命令（如需要）",
+    "execution_type": "auto",  // auto 或 manual
+    "tips": "执行说明"
+  },
+  "confidence": 0.8,
+  "status": "continue"  // continue 或 resolved
+}
+
+如果问题已解决，请设置 status 为 "resolved"。"""
+            
+            # 获取执行结果和历史步骤
+            previous_steps = context.get('previous_steps', []) if context else []
+            last_result = context.get('last_execution_result', {}) if context else {}
+            execution_content = last_result.get('content', '') if last_result else ''
+            
+            # 构建步骤历史
+            steps_history = "\n".join([
+                f"步骤{step.get('step_number', i+1)}: {step.get('description', step.get('action', '未知操作'))}"
+                for i, step in enumerate(previous_steps)
+            ]) if previous_steps else "这是第一次交互"
+            
+            prompt = f"""原始问题：{problem_description}
+
+已执行的步骤历史：
+{steps_history}
+
+用户刚刚提供的执行结果：
+"{execution_content}"
+
+请基于用户提供的执行结果，分析当前状况并给出下一步建议："""
+        
+        try:
+            result = await self.provider.generate(
+                prompt=prompt,
+                system=system_prompt,
+                model=model or ModelType.QWEN2,
+                temperature=0.3,
+                max_tokens=1000
+            )
+            
+            # 尝试解析 JSON 响应
+            import json
+            try:
+                parsed_result = json.loads(result)
+                return parsed_result
+            except json.JSONDecodeError:
+                # 解析失败，返回默认结构
+                logger.warning("Failed to parse JSON response", result=result)
+                return {
+                    "analysis": result,
+                    "next_step": {
+                        "description": "请手动分析上述建议",
+                        "command": "",
+                        "execution_type": "manual",
+                        "tips": "系统解析失败，请人工介入"
+                    },
+                    "confidence": 0.5,
+                    "status": "continue"
+                }
+                
+        except Exception as e:
+            logger.error("Generate next step failed", error=str(e))
+            return {
+                "analysis": f"生成下一步建议失败: {str(e)}",
+                "next_step": {
+                    "description": "系统错误，请重试",
+                    "command": "",
+                    "execution_type": "manual",
+                    "tips": "请检查系统状态并重试"
+                },
+                "confidence": 0.0,
+                "status": "error"
+            }
 
 
 # 全局LLM服务实例

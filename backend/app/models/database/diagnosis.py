@@ -22,6 +22,7 @@ class MessageType(str, enum.Enum):
     ASSISTANT = "assistant"
     SYSTEM = "system"
     EXECUTION = "execution"
+    EXECUTION_RESULT = "execution_result"
     ERROR = "error"
 
 

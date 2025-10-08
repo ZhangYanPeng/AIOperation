@@ -2,12 +2,24 @@
 知识智能体
 负责知识检索、匹配和推荐
 """
+import os
 from typing import Dict, List, Any, Optional
 import json
 import re
 from agents.base_agent import BaseAgent, AgentRole, AgentMessage, AgentTask, MessagePriority
-from app.services.vector.vector_service import get_vector_service
 from app.core.logging import get_logger
+
+# 检查是否禁用向量服务
+DISABLE_VECTOR_SERVICE = os.getenv("DISABLE_VECTOR_SERVICE", "false").lower() == "true"
+
+if not DISABLE_VECTOR_SERVICE:
+    try:
+        from app.services.vector.vector_service import get_vector_service
+    except ImportError:
+        DISABLE_VECTOR_SERVICE = True
+        get_vector_service = None
+else:
+    get_vector_service = None
 
 logger = get_logger(__name__)
 
@@ -86,6 +98,14 @@ class KnowledgeAgent(BaseAgent):
         
         # 获取向量服务
         if not self.vector_service:
+            if DISABLE_VECTOR_SERVICE or get_vector_service is None:
+                # 返回模拟的知识响应
+                return await self.send_message(
+                    receiver=message.sender,
+                    content="知识库服务已禁用，返回模拟结果",
+                    message_type="knowledge_response",
+                    metadata={"simulated": True, "results": []}
+                )
             try:
                 self.vector_service = await get_vector_service()
             except Exception as e:

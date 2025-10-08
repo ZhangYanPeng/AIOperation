@@ -65,6 +65,65 @@ class ExecutionAgent(BaseAgent):
         else:
             raise ValueError(f"Unknown task: {task_name}")
     
+    async def _handle_batch_execution(self, message: AgentMessage) -> AgentMessage:
+        """处理批量执行请求"""
+        batch_plans = message.metadata.get("batch_plans", [])
+        context = message.metadata.get("context", {})
+        
+        all_results = []
+        
+        try:
+            for i, execution_plan in enumerate(batch_plans):
+                plan_results = []
+                for step in execution_plan.get("steps", []):
+                    if step.get("action_type") == "auto_execution":
+                        result = await self._execute_step(step, context)
+                        plan_results.append(result)
+                    elif step.get("action_type") == "manual_execution":
+                        manual_instruction = await self._generate_manual_instruction(step, context)
+                        result = {
+                            "step_id": step.get("step_id"),
+                            "status": "manual_required",
+                            "instruction": manual_instruction
+                        }
+                        plan_results.append(result)
+                
+                all_results.append({
+                    "plan_index": i,
+                    "plan_id": execution_plan.get("plan_id", f"plan_{i}"),
+                    "results": plan_results
+                })
+            
+            total_steps = sum(len(plan["results"]) for plan in all_results)
+            success_steps = sum(
+                len([r for r in plan["results"] if r.get("status") == "success"])
+                for plan in all_results
+            )
+            
+            response_content = f"批量执行完成，共{len(batch_plans)}个计划，{total_steps}个步骤，{success_steps}个成功"
+            response_metadata = {
+                "batch_results": all_results,
+                "total_plans": len(batch_plans),
+                "total_steps": total_steps,
+                "success_steps": success_steps
+            }
+            
+            return await self.send_message(
+                receiver=message.sender,
+                content=response_content,
+                message_type="batch_execution_response",
+                metadata=response_metadata
+            )
+            
+        except Exception as e:
+            logger.error("Batch execution failed", error=str(e))
+            return await self.send_message(
+                receiver=message.sender,
+                content=f"批量执行失败: {str(e)}",
+                message_type="batch_execution_response",
+                metadata={"error": str(e), "success": False}
+            )
+
     async def _handle_execution_request(self, message: AgentMessage) -> AgentMessage:
         """处理执行请求"""
         execution_plan = message.metadata.get("execution_plan", {})

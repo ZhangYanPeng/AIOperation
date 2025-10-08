@@ -3,7 +3,7 @@
 """
 import time
 import sys
-from typing import Optional, AsyncGenerator
+from typing import Optional, AsyncGenerator, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -390,14 +390,18 @@ async def stream_diagnosis_chat(
                 detail="会话不存在"
             )
         
-        # 保存用户消息
+        # 保存用户消息（临时将execution_result映射为execution）
+        message_type_for_db = request_data.message_type
+        if message_type_for_db == "execution_result":
+            message_type_for_db = "execution"  # 临时映射到现有类型
+        
         await diagnosis_service.add_message(
             db=db,
             session_id=session_id,
             user_id=str(current_user.id),
             message_data=SessionMessageCreate(
                 content=request_data.message,
-                message_type=request_data.message_type
+                message_type=MessageType(message_type_for_db)
             )
         )
         
@@ -440,11 +444,16 @@ async def stream_diagnosis_chat(
                     sys.stdout.flush()
                     sys.stderr.flush()
                     
-                    if chunk_type == 'token':
-                        token_preview = chunk.get('token', '')[:10]
-                        print(f"🚀 POST SSE: Token content: '{token_preview}...'")
+                    # 记录不同类型的chunk
+                    if chunk_type == 'next_step':
+                        print(f"🚀 POST SSE: Next step generated")
                         sys.stdout.flush()
-                        logger.info(f"POST SSE streaming token: {token_preview}...")
+                        logger.info(f"POST SSE next step generated")
+                    elif chunk_type == 'thinking':
+                        status = chunk.get('status', '')
+                        print(f"🚀 POST SSE: Thinking status: {status}")
+                        sys.stdout.flush()
+                        logger.info(f"POST SSE thinking: {status}")
                     else:
                         logger.info(f"POST SSE yielding chunk: {chunk_type}")
                     
@@ -611,4 +620,99 @@ async def test_diagnosis(
         raise HTTPException(
             status_code=500,
             detail=f"测试失败: {str(e)}"
+        )
+
+
+@router.post("/sessions/{session_id}/execution-feedback")
+async def process_execution_feedback_stream(
+    session_id: str,
+    execution_result: Dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session)
+):
+    """处理执行反馈并返回下一步 - 流式接口"""
+    try:
+        # 验证会话存在
+        session = await diagnosis_service.get_session(
+            db=db,
+            session_id=session_id,
+            user_id=str(current_user.id)
+        )
+        
+        if not session:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="会话不存在"
+            )
+        
+        async def generate_feedback_stream():
+            try:
+                import sys
+                import asyncio
+                
+                print(f"🚀 FEEDBACK SSE: Starting feedback processing for session {session_id}")
+                sys.stdout.flush()
+                
+                logger.info(f"Starting feedback processing for session {session_id}")
+                
+                # 获取协调器并处理反馈
+                from backend.agents.coordinator import get_agent_coordinator
+                coordinator = get_agent_coordinator()
+                
+                chunk_count = 0
+                async for chunk in coordinator.process_execution_feedback(
+                    session_id=session_id,
+                    execution_result=execution_result
+                ):
+                    chunk_count += 1
+                    chunk_type = chunk.get('type', 'unknown')
+                    
+                    print(f"🚀 FEEDBACK SSE: Chunk #{chunk_count} - {chunk_type}")
+                    sys.stdout.flush()
+                    
+                    logger.info(f"FEEDBACK SSE yielding chunk: {chunk_type}")
+                    
+                    # 立即发送数据
+                    data_line = f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                    yield data_line
+                    
+                    sys.stdout.flush()
+                    await asyncio.sleep(0)
+                    
+                print(f"🚀 FEEDBACK SSE: Processing completed, total chunks: {chunk_count}")
+                sys.stdout.flush()
+                logger.info("FEEDBACK SSE processing completed")
+                yield "data: [DONE]\n\n"
+                
+            except Exception as e:
+                print(f"🚀 FEEDBACK SSE: Processing error: {str(e)}")
+                sys.stdout.flush()
+                logger.error("FEEDBACK SSE processing error", error=str(e))
+                
+                error_chunk = {
+                    "type": "error",
+                    "message": f"处理执行反馈失败: {str(e)}"
+                }
+                yield f"data: {json.dumps(error_chunk, ensure_ascii=False)}\n\n"
+        
+        return StreamingResponse(
+            generate_feedback_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                "Access-Control-Allow-Headers": "*",
+                "X-Accel-Buffering": "no"  # 禁用Nginx缓冲
+            }
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Failed to start feedback processing", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="启动反馈处理失败"
         )

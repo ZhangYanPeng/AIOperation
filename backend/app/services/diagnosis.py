@@ -286,13 +286,37 @@ class DiagnosisService:
         context: Optional[Dict[str, Any]] = None
     ):
         """处理流式诊断"""
-        async for chunk in self.coordinator.stream_process_user_message(
-            session_id=session_id,
-            user_message=user_message,
-            message_type="diagnosis_request",
-            context=context
-        ):
-            yield chunk
+        # 检查是否为执行结果反馈
+        is_execution_result = context and context.get('is_execution_result', False)
+        
+        logger.info(f"Processing stream diagnosis: session_id={session_id}, is_execution_result={is_execution_result}, user_message={user_message[:50]}...")
+        
+        if is_execution_result:
+            # 处理执行反馈
+            execution_result = {
+                'content': user_message,
+                'timestamp': context.get('timestamp'),
+                'session_context': context.get('session_context', {})
+            }
+            
+            logger.info(f"Processing execution feedback: {execution_result}")
+            
+            async for chunk in self.coordinator.process_execution_feedback(
+                session_id=session_id,
+                execution_result=execution_result
+            ):
+                yield chunk
+        else:
+            # 处理新用户消息
+            logger.info(f"Processing new user message: {user_message}")
+            
+            async for chunk in self.coordinator.stream_process_user_message(
+                session_id=session_id,
+                user_message=user_message,
+                message_type="diagnosis_request",
+                context=context
+            ):
+                yield chunk
     
     async def process_feedback(
         self,

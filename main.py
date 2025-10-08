@@ -75,7 +75,7 @@ async def simple_health_endpoint():
 try:
     from api.auth import router as auth_router
     from api.diagnosis import router as diagnosis_router
-    from api.streaming import router as streaming_router
+    # from api.streaming import router as streaming_router  # 移除旧的流式接口，避免冲突
     from api.websocket import router as websocket_router
     from api.knowledge import router as knowledge_router
     
@@ -84,7 +84,7 @@ try:
     
     # 注册其他路由
     app.include_router(diagnosis_router, prefix="/api/v1", tags=["诊断服务"])
-    app.include_router(streaming_router, prefix="/api/v1", tags=["流式接口"])
+    # app.include_router(streaming_router, prefix="/api/v1", tags=["流式接口"])  # 移除旧的流式接口
     app.include_router(websocket_router, prefix="/api/v1", tags=["WebSocket"])
     app.include_router(knowledge_router, prefix="/api/v1", tags=["知识库"])
     

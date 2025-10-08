@@ -120,7 +120,7 @@ class AgentCoordinator:
         message_type: str = "diagnosis_request",
         context: Optional[Dict[str, Any]] = None
     ) -> AsyncGenerator[Dict[str, Any], None]:
-        """流式处理用户消息"""
+        """流式处理用户消息 - 逐步引导式诊断"""
         # 发送思考状态
         yield {
             "type": "thinking",
@@ -131,7 +131,11 @@ class AgentCoordinator:
         
         # 更新会话上下文
         if session_id not in self.session_contexts:
-            self.session_contexts[session_id] = {}
+            self.session_contexts[session_id] = {
+                "original_problem": user_message,
+                "previous_steps": [],
+                "step_count": 0
+            }
         
         if context:
             self.session_contexts[session_id].update(context)
@@ -153,9 +157,8 @@ class AgentCoordinator:
             return
         
         try:
-            # 流式生成诊断结果
-            problem_description = user_message
-            logger.info("Starting stream diagnosis", problem=problem_description)
+            # 使用新的逐步诊断方法
+            problem_description = self.session_contexts[session_id].get("original_problem", user_message)
             
             # 确保LLM服务可用
             if not diagnosis_agent.llm_service:
@@ -175,62 +178,46 @@ class AgentCoordinator:
                 }
                 return
             
-            token_count = 0
-            async for chunk in diagnosis_agent.llm_service.stream_diagnose_problem(
+            yield {
+                "type": "thinking",
+                "status": "generating",
+                "message": "生成下一步建议...",
+                "progress": 60
+            }
+            
+            # 使用新的逐步诊断方法
+            next_step_data = await diagnosis_agent.llm_service.generate_next_step(
                 problem_description=problem_description,
                 context=self.session_contexts[session_id]
-            ):
-                token_count += 1
-                
-                # 立即记录每个token
-                if chunk.strip():  # 只处理非空内容
-                    # 多重方式强制输出日志
-                    print(f"🔥 COORDINATOR PRINT: Yielding token {token_count}: '{chunk[:20]}...'")
-                    import sys
-                    sys.stdout.flush()
-                    sys.stderr.flush()
-                    
-                    logger.info(f"Yielding token {token_count}: '{chunk[:20]}...'")
-                    # 强制刷新日志输出
-                    sys.stdout.flush()
-                    yield {
-                        "type": "token",
-                        "token": chunk,
-                        "is_complete": False
-                    }
-                    # 强制交出控制权，确保立即发送
-                    await asyncio.sleep(0)
-                    
-            logger.info("Stream diagnosis completed", total_tokens=token_count)
+            )
+            
+            # 更新会话上下文
+            self.session_contexts[session_id]["step_count"] += 1
             
             yield {
                 "type": "thinking",
-                "status": "generating_steps",
-                "message": "生成执行步骤...",
-                "progress": 80
+                "status": "complete",
+                "message": "分析完成",
+                "progress": 90
             }
             
-            # 生成执行步骤
-            full_diagnosis = await diagnosis_agent.llm_service.diagnose_problem(
-                problem_description=problem_description,
-                context=self.session_contexts[session_id]
-            )
-            
-            execution_steps = await diagnosis_agent.llm_service.generate_execution_steps(
-                problem_analysis=full_diagnosis
-            )
-            
+            # 发送下一步建议
             yield {
-                "type": "action_plan",
-                "diagnosis": full_diagnosis,
-                "execution_steps": execution_steps,
-                "confidence": 0.8
+                "type": "next_step",
+                "analysis": next_step_data.get("analysis", ""),
+                "step": next_step_data.get("next_step", {}),
+                "confidence": next_step_data.get("confidence", 0.8),
+                "status": next_step_data.get("status", "continue"),
+                "session_context": {
+                    "step_count": self.session_contexts[session_id]["step_count"],
+                    "original_problem": self.session_contexts[session_id]["original_problem"]
+                }
             }
             
             yield {
                 "type": "complete",
                 "session_id": session_id,
-                "message": "诊断完成"
+                "message": "下一步建议生成完成"
             }
             
         except Exception as e:
@@ -242,6 +229,83 @@ class AgentCoordinator:
             yield {
                 "type": "error",
                 "message": f"处理失败: {error_msg}"
+            }
+    
+    async def process_execution_feedback(
+        self,
+        session_id: str,
+        execution_result: Dict[str, Any]
+    ) -> AsyncGenerator[Dict[str, Any], None]:
+        """处理执行反馈并生成下一步"""
+        yield {
+            "type": "thinking",
+            "status": "processing_feedback",
+            "message": "正在分析执行结果...",
+            "progress": 20
+        }
+        
+        # 更新会话上下文
+        if session_id not in self.session_contexts:
+            yield {
+                "type": "error",
+                "message": "会话上下文不存在"
+            }
+            return
+            
+        # 记录执行结果
+        self.session_contexts[session_id]["last_execution_result"] = execution_result
+        
+        # 获取诊断智能体
+        diagnosis_agent = self.agents.get("diagnosis_agent")
+        if not diagnosis_agent or not diagnosis_agent.llm_service:
+            yield {
+                "type": "error",
+                "message": "诊断智能体不可用"
+            }
+            return
+        
+        try:
+            yield {
+                "type": "thinking",
+                "status": "generating_next",
+                "message": "基于执行结果生成下一步...",
+                "progress": 60
+            }
+            
+            # 生成下一步
+            problem_description = self.session_contexts[session_id].get("original_problem", "")
+            next_step_data = await diagnosis_agent.llm_service.generate_next_step(
+                problem_description=problem_description,
+                context=self.session_contexts[session_id]
+            )
+            
+            # 更新步骤计数
+            self.session_contexts[session_id]["step_count"] += 1
+            
+            yield {
+                "type": "next_step",
+                "analysis": next_step_data.get("analysis", ""),
+                "step": next_step_data.get("next_step", {}),
+                "confidence": next_step_data.get("confidence", 0.8),
+                "status": next_step_data.get("status", "continue"),
+                "session_context": {
+                    "step_count": self.session_contexts[session_id]["step_count"],
+                    "original_problem": self.session_contexts[session_id]["original_problem"]
+                }
+            }
+            
+            yield {
+                "type": "complete",
+                "session_id": session_id,
+                "message": "反馈处理完成"
+            }
+            
+        except Exception as e:
+            error_msg = str(e) or f"未知错误：{type(e).__name__}"
+            logger.error("Process execution feedback failed", error=error_msg, session_id=session_id)
+            yield {
+                "type": "error",
+                "message": f"处理执行反馈失败: {error_msg}"
             }
     
     def _route_message(self, message: AgentMessage) -> Optional[BaseAgent]:

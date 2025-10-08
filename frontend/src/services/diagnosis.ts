@@ -72,7 +72,7 @@ async function ensureAuthentication(): Promise<string> {
     console.log('🚑 没有token，尝试创建默认用户并登录...');
     try {
       // 尝试注册一个默认用户
-      const registerResponse = await fetch('http://localhost:8001/api/v1/auth/register', {
+      const registerResponse = await fetch('http://localhost:8000/api/v1/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -90,7 +90,7 @@ async function ensureAuthentication(): Promise<string> {
       }
       
       // 尝试登录
-      const loginResponse = await fetch('http://localhost:8001/api/v1/auth/login', {
+      const loginResponse = await fetch('http://localhost:8000/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -208,13 +208,13 @@ export const diagnosisService = {
     const token = await ensureAuthentication();
     console.log('🔑 获取到token:', token ? '存在' : '不存在');
     
-    const url = `http://localhost:8001/api/v1/diagnosis/sessions/${sessionId}/stream`;
+    const url = `http://localhost:8000/api/v1/diagnosis/sessions/${sessionId}/stream`;
     console.log('🔗 直接请求URL(绕过代理):', url);
     
     // 先测试基本连接
     console.log('🔍 正在测试基本连接...');
     try {
-      const testResponse = await fetch('http://localhost:8001/api/v1/health', {
+      const testResponse = await fetch('http://localhost:8000/api/v1/health', {
         method: 'GET',
         headers: { 'Authorization': `Bearer ${token}` }
       });
