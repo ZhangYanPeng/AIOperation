@@ -1,24 +1,40 @@
 """
 诊断智能体
-主要负责问题分析和诊断逻辑
+主要负责问题分析和诊断逻辑，协调其他智能体协作
 """
-from typing import Dict, List, Any, Optional
-from agents.base_agent import BaseAgent, AgentRole, AgentMessage, AgentTask
+from typing import Dict, List, Any, Optional, AsyncGenerator
+import asyncio
+from agents.base_agent import BaseAgent, AgentRole, AgentMessage, AgentTask, MessagePriority
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
 
 class DiagnosisAgent(BaseAgent):
-    """诊断智能体"""
+    """诊断智能体 - 增强版本，支持多智能体协作"""
     
     def __init__(self):
         super().__init__(
             agent_id="diagnosis_agent",
             role=AgentRole.DIAGNOSIS,
             name="诊断专家",
-            description="专业的运维问题诊断专家，擅长分析各种系统问题"
+            description="专业的运维问题诊断专家，擅长分析各种系统问题并协调多智能体协作"
         )
+        
+        # 注册消息处理器
+        self.register_message_handler("diagnosis_request", self._handle_diagnosis_request)
+        self.register_message_handler("feedback", self._handle_feedback)
+        self.register_message_handler("collaboration_response", self._handle_collaboration_response)
+        self.register_message_handler("execution_complete", self._handle_execution_complete)
+        
+        # 注册任务处理器
+        self.register_task_processor("diagnose_problem", self._diagnose_problem_task)
+        self.register_task_processor("coordinate_agents", self._coordinate_agents_task)
+        self.register_task_processor("generate_report", self._generate_report_task)
+        
+        # 协作状态管理
+        self.active_collaborations = {}
+        self.diagnosis_sessions = {}
     
     async def process_message(self, message: AgentMessage) -> AgentMessage:
         """处理消息"""
@@ -42,50 +58,67 @@ class DiagnosisAgent(BaseAgent):
     async def execute_task(self, task: AgentTask) -> Dict[str, Any]:
         """执行任务"""
         task_name = task.name
-        input_data = task.input_data
         
         if task_name == "diagnose_problem":
-            return await self._diagnose_problem(input_data)
+            return await self._diagnose_problem_task(task)
+        elif task_name == "coordinate_agents":
+            return await self._coordinate_agents_task(task)
+        elif task_name == "generate_report":
+            return await self._generate_report_task(task)
         elif task_name == "analyze_symptoms":
-            return await self._analyze_symptoms(input_data)
+            return await self._analyze_symptoms(task.input_data)
         elif task_name == "generate_solution":
-            return await self._generate_solution(input_data)
+            return await self._generate_solution(task.input_data)
         else:
             raise ValueError(f"Unknown task: {task_name}")
     
     async def _handle_diagnosis_request(self, message: AgentMessage) -> AgentMessage:
-        """处理诊断请求"""
+        """处理诊断请求 - 增强版本，支持多智能体协作"""
         content = message.content
         metadata = message.metadata
+        session_id = metadata.get("session_id", "default")
         
         # 提取问题描述和上下文
         problem_description = metadata.get("problem_description", content)
         context = metadata.get("context", {})
         
-        # 进行问题诊断
-        diagnosis_result = await self.llm_service.diagnose_problem(
-            problem_description=problem_description,
-            context=context
-        )
-        
-        # 生成执行步骤
-        execution_steps = await self.llm_service.generate_execution_steps(
-            problem_analysis=diagnosis_result
-        )
-        
-        response_content = diagnosis_result
-        response_metadata = {
-            "diagnosis_result": diagnosis_result,
-            "execution_steps": execution_steps,
-            "confidence": 0.8  # 可以根据实际情况计算置信度
+        # 创建诊断会话
+        self.diagnosis_sessions[session_id] = {
+            "problem_description": problem_description,
+            "context": context,
+            "stage": "analysis",
+            "knowledge_results": None,
+            "analysis_results": None,
+            "execution_plan": None,
+            "execution_results": []
         }
         
-        return await self.send_message(
-            receiver=message.sender,
-            content=response_content,
-            message_type="diagnosis_response",
-            metadata=response_metadata
-        )
+        try:
+            # 多阶段协作诊断
+            diagnosis_result = await self._collaborative_diagnosis(session_id, problem_description, context)
+            
+            response_content = diagnosis_result.get("summary", "诊断完成")
+            response_metadata = {
+                "diagnosis_result": diagnosis_result,
+                "session_id": session_id,
+                "collaboration_complete": True
+            }
+            
+            return await self.send_message(
+                receiver=message.sender,
+                content=response_content,
+                message_type="diagnosis_response",
+                metadata=response_metadata
+            )
+            
+        except Exception as e:
+            logger.error("Collaborative diagnosis failed", session_id=session_id, error=str(e))
+            return await self.send_message(
+                receiver=message.sender,
+                content=f"诊断过程出现错误: {str(e)}",
+                message_type="diagnosis_response",
+                metadata={"error": str(e), "session_id": session_id}
+            )
     
     async def _handle_feedback(self, message: AgentMessage) -> AgentMessage:
         """处理反馈信息"""
@@ -116,32 +149,78 @@ class DiagnosisAgent(BaseAgent):
             metadata=response_metadata
         )
     
-    async def _diagnose_problem(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """诊断问题"""
+    # 任务处理器实现
+    
+    async def _diagnose_problem_task(self, task: AgentTask) -> Dict[str, Any]:
+        """诊断问题任务"""
+        input_data = task.input_data
         problem_description = input_data.get("problem_description", "")
         context = input_data.get("context", {})
+        session_id = input_data.get("session_id", "task_session")
         
-        # 进行详细诊断
-        diagnosis = await self.llm_service.diagnose_problem(
-            problem_description=problem_description,
-            context=context
-        )
+        # 使用协作诊断
+        result = await self._collaborative_diagnosis(session_id, problem_description, context)
         
-        # 生成可能的原因列表
-        possible_causes = await self._extract_possible_causes(diagnosis)
+        return result
+    
+    async def _coordinate_agents_task(self, task: AgentTask) -> Dict[str, Any]:
+        """协调智能体任务"""
+        input_data = task.input_data
+        agent_tasks = input_data.get("agent_tasks", [])
         
-        # 生成排查步骤
-        investigation_steps = await self.llm_service.generate_execution_steps(diagnosis)
+        coordination_results = []
+        
+        # 并发执行多个智能体任务
+        tasks = []
+        for agent_task in agent_tasks:
+            agent_id = agent_task.get("agent_id")
+            task_description = agent_task.get("task_description")
+            task_data = agent_task.get("input_data", {})
+            
+            if agent_id in self.collaborators:
+                task_coro = self.request_collaboration(
+                    target_agent_id=agent_id,
+                    task_description=task_description,
+                    input_data=task_data
+                )
+                tasks.append(task_coro)
+        
+        if tasks:
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            
+            for i, result in enumerate(results):
+                if isinstance(result, Exception):
+                    coordination_results.append({
+                        "agent_task_index": i,
+                        "status": "failed",
+                        "error": str(result)
+                    })
+                else:
+                    coordination_results.append({
+                        "agent_task_index": i,
+                        "status": "success",
+                        "result": result
+                    })
         
         return {
-            "diagnosis": diagnosis,
-            "possible_causes": possible_causes,
-            "investigation_steps": investigation_steps,
-            "confidence_score": 0.8,
-            "estimated_resolution_time": "30-60分钟"
+            "coordination_results": coordination_results,
+            "total_tasks": len(agent_tasks),
+            "successful_tasks": sum(1 for r in coordination_results if r["status"] == "success")
         }
     
-    async def _analyze_symptoms(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
+    async def _generate_report_task(self, task: AgentTask) -> Dict[str, Any]:
+        """生成报告任务"""
+        input_data = task.input_data
+        session_id = input_data.get("session_id")
+        
+        if session_id in self.diagnosis_sessions:
+            session = self.diagnosis_sessions[session_id]
+            report = await self._generate_final_diagnosis_report(session)
+            return report
+        else:
+            return {"error": f"Session {session_id} not found"}
+    
+    # 保留原有的辅助方法并增强
         """分析症状"""
         symptoms = input_data.get("symptoms", [])
         system_info = input_data.get("system_info", {})

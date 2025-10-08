@@ -1,0 +1,115 @@
+{
+  "index_patterns": ["ai-operation-logs-*"],
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 1,
+    "index.refresh_interval": "30s",
+    "index.mapping.total_fields.limit": 2000
+  },
+  "mappings": {
+    "properties": {
+      "@timestamp": {
+        "type": "date"
+      },
+      "level": {
+        "type": "keyword"
+      },
+      "message": {
+        "type": "text",
+        "analyzer": "standard"
+      },
+      "service_name": {
+        "type": "keyword"
+      },
+      "environment": {
+        "type": "keyword"
+      },
+      "log_category": {
+        "type": "keyword"
+      },
+      "agent_id": {
+        "type": "keyword"
+      },
+      "session_id": {
+        "type": "keyword"
+      },
+      "request_id": {
+        "type": "keyword"
+      },
+      "user_id": {
+        "type": "keyword"
+      },
+      "operation": {
+        "type": "keyword"
+      },
+      "duration": {
+        "type": "float"
+      },
+      "status": {
+        "type": "keyword"
+      },
+      "error_code": {
+        "type": "keyword"
+      },
+      "error_message": {
+        "type": "text"
+      },
+      "clientip": {
+        "type": "ip"
+      },
+      "response": {
+        "type": "integer"
+      },
+      "response_category": {
+        "type": "keyword"
+      },
+      "response_time": {
+        "type": "float"
+      },
+      "bytes": {
+        "type": "long"
+      },
+      "geoip": {
+        "properties": {
+          "location": {
+            "type": "geo_point"
+          },
+          "country_name": {
+            "type": "keyword"
+          },
+          "city_name": {
+            "type": "keyword"
+          },
+          "region_name": {
+            "type": "keyword"
+          }
+        }
+      },
+      "user_agent": {
+        "properties": {
+          "name": {
+            "type": "keyword"
+          },
+          "version": {
+            "type": "keyword"
+          },
+          "device": {
+            "type": "keyword"
+          },
+          "os": {
+            "type": "keyword"
+          }
+        }
+      },
+      "has_traceback": {
+        "type": "boolean"
+      },
+      "error_level": {
+        "type": "keyword"
+      }
+    }
+  },
+  "aliases": {
+    "ai-operation-logs": {}
+  }
+}

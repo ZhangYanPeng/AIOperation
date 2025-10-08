@@ -6,6 +6,9 @@ from typing import Dict, List, Any, Optional, AsyncGenerator
 import asyncio
 from agents.base_agent import BaseAgent, AgentRole, AgentMessage, AgentTask
 from agents.diagnosis_agent import DiagnosisAgent
+from agents.knowledge_agent import KnowledgeAgent
+from agents.execution_agent import ExecutionAgent
+from agents.analysis_agent import AnalysisAgent
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -26,7 +29,51 @@ class AgentCoordinator:
         diagnosis_agent = DiagnosisAgent()
         self.agents[diagnosis_agent.agent_id] = diagnosis_agent
         
+        # 知识智能体
+        knowledge_agent = KnowledgeAgent()
+        self.agents[knowledge_agent.agent_id] = knowledge_agent
+        
+        # 执行智能体
+        execution_agent = ExecutionAgent()
+        self.agents[execution_agent.agent_id] = execution_agent
+        
+        # 分析智能体
+        analysis_agent = AnalysisAgent()
+        self.agents[analysis_agent.agent_id] = analysis_agent
+        
+        # 建立智能体间的协作关系
+        self._setup_agent_collaborations()
+        
         logger.info("Agent coordinator initialized", agent_count=len(self.agents))
+    
+    def _setup_agent_collaborations(self):
+        """建立智能体间的协作关系"""
+        # 获取所有智能体
+        diagnosis_agent = self.agents.get("diagnosis_agent")
+        knowledge_agent = self.agents.get("knowledge_agent")
+        execution_agent = self.agents.get("execution_agent")
+        analysis_agent = self.agents.get("analysis_agent")
+        
+        if diagnosis_agent:
+            # 诊断智能体与其他智能体建立协作关系
+            if knowledge_agent:
+                diagnosis_agent.add_collaborator(knowledge_agent)
+            if execution_agent:
+                diagnosis_agent.add_collaborator(execution_agent)
+            if analysis_agent:
+                diagnosis_agent.add_collaborator(analysis_agent)
+        
+        # 启动智能体消息处理循环
+        asyncio.create_task(self._start_agent_message_processors())
+    
+    async def _start_agent_message_processors(self):
+        """启动所有智能体的消息处理循环"""
+        for agent in self.agents.values():
+            try:
+                await agent.start_message_processor()
+                logger.info(f"Started message processor for agent {agent.agent_id}")
+            except Exception as e:
+                logger.error(f"Failed to start message processor for agent {agent.agent_id}", error=str(e))
     
     async def process_user_message(
         self,

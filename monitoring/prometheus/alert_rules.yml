@@ -1,0 +1,237 @@
+# Prometheus 告警规则配置
+# 智能运维系统告警规则
+
+groups:
+  # 系统资源告警
+  - name: system_alerts
+    rules:
+      # CPU 使用率过高
+      - alert: HighCPUUsage
+        expr: 100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "服务器 CPU 使用率过高"
+          description: "服务器 {{ $labels.instance }} CPU 使用率超过 80%，当前值: {{ $value }}%"
+
+      # 内存使用率过高
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "服务器内存使用率过高"
+          description: "服务器 {{ $labels.instance }} 内存使用率超过 85%，当前值: {{ $value }}%"
+
+      # 磁盘空间不足
+      - alert: LowDiskSpace
+        expr: (1 - (node_filesystem_avail_bytes / node_filesystem_size_bytes)) * 100 > 90
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "磁盘空间不足"
+          description: "服务器 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 使用率超过 90%"
+
+  # 服务可用性告警
+  - name: service_availability
+    rules:
+      # 服务下线告警
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "服务不可用"
+          description: "服务 {{ $labels.job }} 实例 {{ $labels.instance }} 已下线"
+
+      # AI Operation 后端服务响应时间过长
+      - alert: HighResponseTime
+        expr: http_request_duration_seconds{quantile="0.95", job="ai-operation-backend"} > 2
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "后端服务响应时间过长"
+          description: "AI Operation 后端服务 95% 响应时间超过 2秒，当前值: {{ $value }}秒"
+
+      # HTTP 错误率过高
+      - alert: HighErrorRate
+        expr: (rate(http_requests_total{status=~"5.."}[5m]) / rate(http_requests_total[5m])) * 100 > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTP 错误率过高"
+          description: "服务 {{ $labels.job }} HTTP 5xx 错误率超过 5%，当前值: {{ $value }}%"
+
+  # 数据库监控告警
+  - name: database_alerts
+    rules:
+      # PostgreSQL 连接数过多
+      - alert: PostgreSQLTooManyConnections
+        expr: pg_stat_database_numbackends / pg_settings_max_connections * 100 > 80
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL 连接数过多"
+          description: "PostgreSQL 连接数使用率超过 80%，当前值: {{ $value }}%"
+
+      # Redis 内存使用率过高
+      - alert: RedisHighMemoryUsage
+        expr: redis_memory_used_bytes / redis_memory_max_bytes * 100 > 90
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis 内存使用率过高"
+          description: "Redis 内存使用率超过 90%，当前值: {{ $value }}%"
+
+      # 数据库响应时间过长
+      - alert: DatabaseSlowQueries
+        expr: pg_stat_database_blk_read_time / pg_stat_database_blks_read > 10
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "数据库查询响应缓慢"
+          description: "PostgreSQL 平均查询时间超过 10ms"
+
+  # 智能体性能告警
+  - name: agent_performance
+    rules:
+      # 智能体响应时间过长
+      - alert: AgentSlowResponse
+        expr: agent_operation_duration_seconds{quantile="0.95"} > 5
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "智能体响应时间过长"
+          description: "智能体 {{ $labels.agent_type }} 95% 响应时间超过 5秒"
+
+      # 智能体错误率过高
+      - alert: AgentHighErrorRate
+        expr: (rate(agent_operations_total{status="error"}[5m]) / rate(agent_operations_total[5m])) * 100 > 10
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "智能体错误率过高"
+          description: "智能体 {{ $labels.agent_type }} 错误率超过 10%，当前值: {{ $value }}%"
+
+      # 智能体并发会话数过多
+      - alert: TooManyConcurrentSessions
+        expr: active_sessions_count > 80
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "并发会话数过多"
+          description: "当前活跃会话数: {{ $value }}，接近系统限制"
+
+  # 知识库性能告警
+  - name: knowledge_base_alerts
+    rules:
+      # 知识库搜索响应时间过长
+      - alert: KnowledgeSearchSlow
+        expr: knowledge_search_duration_seconds{quantile="0.95"} > 3
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "知识库搜索响应缓慢"
+          description: "知识库搜索 95% 响应时间超过 3秒"
+
+      # 向量数据库连接异常
+      - alert: QdrantConnectionIssue
+        expr: qdrant_collections_total == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "向量数据库连接异常"
+          description: "Qdrant 向量数据库无法正常访问"
+
+  # 执行引擎告警
+  - name: execution_engine_alerts
+    rules:
+      # HTTP 请求超时率过高
+      - alert: HighHTTPTimeoutRate
+        expr: (rate(http_execution_total{status="timeout"}[5m]) / rate(http_execution_total[5m])) * 100 > 15
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTP 请求超时率过高"
+          description: "HTTP 执行引擎超时率超过 15%，当前值: {{ $value }}%"
+
+      # 命令执行失败率过高
+      - alert: HighCommandFailureRate
+        expr: (rate(command_execution_total{status="failed"}[5m]) / rate(command_execution_total[5m])) * 100 > 20
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "命令执行失败率过高"
+          description: "命令执行失败率超过 20%，当前值: {{ $value }}%"
+
+  # 业务指标告警
+  - name: business_metrics
+    rules:
+      # 故障诊断成功率过低
+      - alert: LowDiagnosisSuccessRate
+        expr: (rate(diagnosis_operations_total{status="success"}[10m]) / rate(diagnosis_operations_total[10m])) * 100 < 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "故障诊断成功率过低"
+          description: "故障诊断成功率低于 85%，当前值: {{ $value }}%"
+
+      # 用户满意度评分过低
+      - alert: LowUserSatisfaction
+        expr: avg_over_time(user_satisfaction_score[1h]) < 3.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "用户满意度评分过低"
+          description: "最近1小时用户满意度评分低于 3.5分，当前值: {{ $value }}"
+
+      # 处置报告生成失败率过高
+      - alert: HighReportGenerationFailure
+        expr: (rate(report_generation_total{status="failed"}[10m]) / rate(report_generation_total[10m])) * 100 > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "处置报告生成失败率过高"
+          description: "处置报告生成失败率超过 10%，当前值: {{ $value }}%"
+
+  # Celery 任务队列告警
+  - name: celery_alerts
+    rules:
+      # 任务队列积压过多
+      - alert: CeleryQueueBacklog
+        expr: celery_queue_length > 100
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Celery 任务队列积压"
+          description: "Celery 队列中待处理任务超过 100个，当前值: {{ $value }}"
+
+      # 任务失败率过高
+      - alert: CeleryHighFailureRate
+        expr: (rate(celery_task_total{state="FAILURE"}[5m]) / rate(celery_task_total[5m])) * 100 > 15
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Celery 任务失败率过高"
+          description: "Celery 任务失败率超过 15%，当前值: {{ $value }}%"
