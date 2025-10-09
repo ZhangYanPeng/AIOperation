@@ -30,13 +30,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.default_window = default_window
         self.redis_client = redis_client
         
-        # 不同路径的限流配置
+        # 不同路径的限流配置（根据设计文档优化）
         self.rate_limits = {
             "/api/v1/auth/login": {"requests": 10, "window": 60},
             "/api/v1/auth/register": {"requests": 5, "window": 60},
-            "/api/v1/diagnosis/stream": {"requests": 20, "window": 60},
+            "/api/v1/diagnosis/stream": {"requests": 10, "window": 60},  # AI调用限流
             "/api/v1/execution/execute": {"requests": 30, "window": 60},
             "/api/v1/knowledge/search": {"requests": 50, "window": 60},
+            "/api/v1/knowledge/documents": {"requests": 10, "window": 60},  # 文件上传限流
         }
     
     async def dispatch(self, request: Request, call_next: Callable) -> Response:

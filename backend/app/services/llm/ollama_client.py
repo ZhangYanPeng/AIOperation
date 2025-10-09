@@ -24,18 +24,27 @@ class OllamaClient:
         self.default_model = settings.ollama.default_model
         self.max_retries = settings.ollama.max_retries
         
-        # HTTP客户端配置 - 使用更长的超时设置
+        # HTTP客户端配置 - 优化版本，平衡性能和响应性
         self.client = httpx.AsyncClient(
             base_url=self.base_url,
             timeout=httpx.Timeout(
                 timeout=self.timeout,
-                read=self.read_timeout,  # 读取超时10分钟
-                connect=self.connect_timeout  # 连接超时30秒
+                read=self.read_timeout,  # 优化为5分钟，平衡响应性
+                connect=self.connect_timeout  # 优化为10秒，快速失败检测
             ),
-            limits=httpx.Limits(max_connections=10, max_keepalive_connections=5)
+            limits=httpx.Limits(
+                max_connections=getattr(settings.ollama, 'max_connections', 20),
+                max_keepalive_connections=getattr(settings.ollama, 'max_keepalive_connections', 10)
+            )
         )
     
     async def __aenter__(self):
+        # 连接预热，提高首次请求性能
+        try:
+            await self.health_check()
+            logger.info("Ollama client connection pre-warmed successfully")
+        except Exception as e:
+            logger.warning(f"Failed to pre-warm Ollama connection: {e}")
         return self
     
     async def __aexit__(self, exc_type, exc_val, exc_tb):
@@ -147,9 +156,9 @@ class OllamaClient:
             chunk_count = 0
             buffer = ""
             
-            # 使用更激进的流式读取策略，增加超时处理
+            # 使用更激进的流式读取策略，减少缓冲器大小以降低延迟
             try:
-                async for raw_chunk in response.aiter_bytes(chunk_size=1024):
+                async for raw_chunk in response.aiter_bytes(chunk_size=512):  # 减小缓冲器以降低延迟
                     if raw_chunk:
                         # 转换为字符串并添加到缓冲区
                         chunk_str = raw_chunk.decode('utf-8', errors='ignore')
@@ -177,8 +186,8 @@ class OllamaClient:
                                             sys.stdout.flush()
                                             yield chunk
                                             
-                                            # 强制交出控制权，确保立即发送
-                                            await asyncio.sleep(0)
+                                            # 强制交出控制权，确保立即发送，优化性能
+                                            await asyncio.sleep(0.001)  # 微小延迟，优化性能
                                             
                                     if data.get("done", False):
                                         print(f"🔥 OLLAMA: Stream completed with done flag, total chunks: {chunk_count}")
@@ -322,8 +331,8 @@ class OllamaClient:
                 )
                 
                 if attempt < self.max_retries - 1:
-                    # 指数退避
-                    await asyncio.sleep(2 ** attempt)
+                    # 指数退避，但减少重试间隔
+                    await asyncio.sleep(1.5 ** attempt)  # 更快的重试策略
         
         # 所有重试都失败
         logger.error("All generation attempts failed", error=str(last_exception))

@@ -15,6 +15,11 @@ from app.services.cache.redis_client import init_redis, close_redis
 from app.services.queue.kafka_client import init_kafka, close_kafka
 from app.api.v1 import api_router
 from app.api.websocket.diagnosis import router as ws_router
+from app.middleware import (
+    logging_middleware, access_log_middleware,
+    rate_limit_middleware, error_handler_middleware,
+    security_middleware, metrics_middleware, health_check_middleware
+)
 
 logger = get_logger(__name__)
 
@@ -98,6 +103,23 @@ def setup_middleware(app: FastAPI) -> None:
             TrustedHostMiddleware,
             allowed_hosts=["localhost", "127.0.0.1", "*.aioperation.com"]
         )
+    
+    # 添加新的性能监控中间件
+    app.add_middleware(metrics_middleware.__class__, collector=metrics_middleware.collector)
+    app.add_middleware(health_check_middleware.__class__, collector=health_check_middleware.collector)
+    
+    # 添加限流中间件
+    if settings.security.rate_limit_enabled:
+        app.add_middleware(rate_limit_middleware.__class__)
+    
+    # 添加日志中间件
+    app.add_middleware(logging_middleware.__class__)
+    
+    # 添加安全中间件
+    app.add_middleware(security_middleware.__class__)
+    
+    # 添加错误处理中间件
+    app.add_middleware(error_handler_middleware.__class__)
     
     # 请求日志中间件
     @app.middleware("http")
