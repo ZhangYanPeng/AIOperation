@@ -137,8 +137,11 @@ class BaseAgent(ABC):
         self.role = role
         self.name = name
         self.description = description
+<<<<<<< HEAD
         self.max_concurrent_tasks = max_concurrent_tasks
         self.status = AgentStatus.IDLE
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
         
         # 安全初始化 LLM 服务
         try:
@@ -148,7 +151,10 @@ class BaseAgent(ABC):
             logger.error(f"Failed to initialize LLM service for agent {agent_id}", error=str(e))
             self.llm_service = None
             
+<<<<<<< HEAD
         # 消息和任务管理
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
         self.message_history: List[AgentMessage] = []
         self.tasks: Dict[str, AgentTask] = {}
         self.message_queue: asyncio.Queue = asyncio.Queue()

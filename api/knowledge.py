@@ -129,6 +129,7 @@ async def get_document_detail(document_id: str):
     }
 
 
+<<<<<<< HEAD
 @router.get("/knowledge/documents/{document_id}/download")
 async def download_document(document_id: str):
     """下载文档"""
@@ -202,6 +203,8 @@ async def download_document(document_id: str):
     )
 
 
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
 @router.post("/knowledge/search")
 async def search_knowledge(query: dict):
     """搜索知识库"""

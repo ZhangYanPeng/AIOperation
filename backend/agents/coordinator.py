@@ -157,8 +157,14 @@ class AgentCoordinator:
             return
         
         try:
+<<<<<<< HEAD
             # 使用新的逐步诊断方法
             problem_description = self.session_contexts[session_id].get("original_problem", user_message)
+=======
+            # 流式生成诊断结果
+            problem_description = user_message
+            logger.info("Starting stream diagnosis", problem=problem_description)
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
             
             # 确保LLM服务可用
             if not diagnosis_agent.llm_service:
@@ -177,6 +183,37 @@ class AgentCoordinator:
                     "message": "LLM提供者不可用：Ollama客户端未初始化"
                 }
                 return
+<<<<<<< HEAD
+=======
+            
+            token_count = 0
+            async for chunk in diagnosis_agent.llm_service.stream_diagnose_problem(
+                problem_description=problem_description,
+                context=self.session_contexts[session_id]
+            ):
+                token_count += 1
+                
+                # 立即记录每个token
+                if chunk.strip():  # 只处理非空内容
+                    # 多重方式强制输出日志
+                    print(f"🔥 COORDINATOR PRINT: Yielding token {token_count}: '{chunk[:20]}...'")
+                    import sys
+                    sys.stdout.flush()
+                    sys.stderr.flush()
+                    
+                    logger.info(f"Yielding token {token_count}: '{chunk[:20]}...'")
+                    # 强制刷新日志输出
+                    sys.stdout.flush()
+                    yield {
+                        "type": "token",
+                        "token": chunk,
+                        "is_complete": False
+                    }
+                    # 强制交出控制权，确保立即发送
+                    await asyncio.sleep(0)
+                    
+            logger.info("Stream diagnosis completed", total_tokens=token_count)
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
             
             yield {
                 "type": "thinking",
@@ -229,6 +266,7 @@ class AgentCoordinator:
             yield {
                 "type": "error",
                 "message": f"处理失败: {error_msg}"
+<<<<<<< HEAD
             }
     
     async def process_execution_feedback(
@@ -306,6 +344,8 @@ class AgentCoordinator:
             yield {
                 "type": "error",
                 "message": f"处理执行反馈失败: {error_msg}"
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
             }
     
     def _route_message(self, message: AgentMessage) -> Optional[BaseAgent]:

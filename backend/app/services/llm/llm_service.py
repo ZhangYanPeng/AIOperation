@@ -253,6 +253,7 @@ class LLMService:
         context: Optional[Dict[str, Any]] = None,
         model: Optional[str] = None
     ) -> AsyncGenerator[str, None]:
+<<<<<<< HEAD
         """流式诊断问题 - 逐步引导式"""
         if not self.provider:
             raise RuntimeError("LLM提供者未初始化")
@@ -276,6 +277,20 @@ class LLMService:
 - 下一步建议要具体明确，包含具体的命令或操作
 - 如果可以自动执行，请说明"建议自动执行"
 - 如果需要人工执行，请说明"建议人工执行"并给出详细步骤
+=======
+        """流式诊断问题"""
+        if not self.provider:
+            raise RuntimeError("LLM提供者未初始化")
+            
+        system_prompt = """你是一个专业的运维工程师，擅长诊断和解决各种系统问题。
+请根据用户描述的问题，提供详细的分析和解决方案。
+你的回答应该包括：
+1. 问题分析
+2. 可能的原因
+3. 排查步骤
+4. 解决方案
+5. 预防措施
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
 
 请用中文回答，语言要专业且易懂。"""
             

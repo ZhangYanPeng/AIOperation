@@ -286,6 +286,7 @@ class DiagnosisService:
         context: Optional[Dict[str, Any]] = None
     ):
         """处理流式诊断"""
+<<<<<<< HEAD
         # 检查是否为执行结果反馈
         is_execution_result = context and context.get('is_execution_result', False)
         
@@ -317,6 +318,15 @@ class DiagnosisService:
                 context=context
             ):
                 yield chunk
+=======
+        async for chunk in self.coordinator.stream_process_user_message(
+            session_id=session_id,
+            user_message=user_message,
+            message_type="diagnosis_request",
+            context=context
+        ):
+            yield chunk
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
     
     async def process_feedback(
         self,

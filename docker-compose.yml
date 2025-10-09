@@ -27,6 +27,7 @@ services:
       - redis_data:/data
     ports:
       - "6379:6379"
+<<<<<<< HEAD
     networks:
       - ai_operation_network
     restart: unless-stopped
@@ -124,6 +125,109 @@ services:
       - backend
     networks:
       - ai_operation_network
+=======
+    restart: unless-stopped
+  
+  # Zookeeper (Kafka 依赖)
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    environment:
+      - ZOOKEEPER_CLIENT_PORT=2181
+      - ZOOKEEPER_TICK_TIME=2000
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+    restart: unless-stopped
+  
+  # Kafka 消息队列
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    depends_on:
+      - zookeeper
+    environment:
+      - KAFKA_BROKER_ID=1
+      - KAFKA_ZOOKEEPER_CONNECT=zookeeper:2181
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9093
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      - KAFKA_INTER_BROKER_LISTENER_NAME=PLAINTEXT
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_AUTO_CREATE_TOPICS_ENABLE=true
+    ports:
+      - "9093:9093"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    restart: unless-stopped
+  
+  # Ollama 大模型服务
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_HOST=0.0.0.0
+    restart: unless-stopped
+    # 初始化脚本：下载必要的模型
+    entrypoint: >
+      sh -c "
+        ollama serve &
+        echo 'Waiting for Ollama to start...'
+        sleep 10
+        echo 'Downloading Qwen2-7B model...'
+        ollama pull qwen2:7b
+        echo 'Downloading Llama3-8B model...'
+        ollama pull llama3:8b
+        echo 'Downloading ChatGLM3-6B model...'
+        ollama pull chatglm3:6b
+        echo 'All models downloaded successfully!'
+        wait
+      "
+  
+  # Chroma 向量数据库
+  chroma:
+    image: chromadb/chroma:latest
+    ports:
+      - "8001:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    environment:
+      - CHROMA_HOST=0.0.0.0
+      - CHROMA_PORT=8000
+      - ALLOW_RESET=TRUE
+    restart: unless-stopped
+  
+  # Elasticsearch 搜索引擎
+  elasticsearch:
+    image: elasticsearch:7.17.22
+    environment:
+      - discovery.type=single-node
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+      - cluster.name=diagnosis-cluster
+      - node.name=diagnosis-node
+      - bootstrap.memory_lock=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    restart: unless-stopped
+  
+  # Kibana 可视化界面
+  kibana:
+    image: kibana:7.17.22
+    depends_on:
+      - elasticsearch
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - SERVER_NAME=kibana
+      - SERVER_HOST=0.0.0.0
+    ports:
+      - "5601:5601"
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
     restart: unless-stopped
 
   # Nginx 反向代理
@@ -345,6 +449,7 @@ volumes:
   postgres_data:
     driver: local
   redis_data:
+<<<<<<< HEAD
     driver: local
   qdrant_data:
     driver: local
@@ -354,11 +459,23 @@ volumes:
     driver: local
   elasticsearch_data:
     driver: local
+=======
+  zookeeper_data:
+  kafka_data:
+  ollama_data:
+  chroma_data:
+  elasticsearch_data:
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
 
 # 网络定义
 networks:
+<<<<<<< HEAD
   ai_operation_network:
     driver: bridge
     ipam:
       config:
         - subnet: 172.20.0.0/16
+=======
+  default:
+    name: diagnosis-network
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8

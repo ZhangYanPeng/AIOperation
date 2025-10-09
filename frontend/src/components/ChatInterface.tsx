@@ -156,7 +156,10 @@ ${step.command}
   const [forceUpdate, setForceUpdate] = useState(0); // 强制重新渲染
   const [streamingContent, setStreamingContent] = useState<string>(''); // 流式内容
   const [streamingMessageId, setStreamingMessageId] = useState<string>(''); // 流式消息ID
+<<<<<<< HEAD
   const [inputDisabled, setInputDisabled] = useState(false); // 明确的输入框禁用状态
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<any>(null); // 输入框引用
 
@@ -408,6 +411,7 @@ ${step.command}
         )
       );
     } finally {
+<<<<<<< HEAD
       console.log('🧪 Ollama测试状态重置');
       setLoading(false);
       setStreaming(false);
@@ -419,6 +423,11 @@ ${step.command}
         setStreaming(false);
         setLoading(false);
       }, 100);
+=======
+      setLoading(false);
+      setStreaming(false);
+      setStreamingMessageId('');
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
     }
   };
 
@@ -482,9 +491,12 @@ ${step.command}
     
     setInputValue('');
     setStreaming(true);
+<<<<<<< HEAD
     
     let noDataTimeout: NodeJS.Timeout | null = null;  // 在函数开始处声明
     let streamCompleted = false;  // 提前声明完成标志
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
 
     try {
       // 智能识别消息类型和上下文
@@ -544,6 +556,7 @@ ${step.command}
       let isThinking = true;
       let tokenCount = 0;
       let lastChunkTime = Date.now();
+<<<<<<< HEAD
       
       // 设置超时检查，如果30秒内没有数据，自动结束
       const resetTimeout = () => {
@@ -729,7 +742,130 @@ ${step.command}
               }
             } else if (line.trim()) {
               console.log('🔍 非数据行 (实时):', line);
+=======
+
+      console.log('🔄 开始读取流式数据...');
+      
+      while (true) {
+        console.log('🔁 等待下一个chunk...');
+        const { done, value } = await reader.read();
+        
+        const currentTime = Date.now();
+        const timeSinceLastChunk = currentTime - lastChunkTime;
+        console.log(`⏱️ 上次chunk距现在: ${timeSinceLastChunk}ms`);
+        lastChunkTime = currentTime;
+        
+        if (done) {
+          console.log('✅ 流式数据读取完成');
+          break;
+        }
+
+        const chunk = new TextDecoder().decode(value);
+        chunkBuffer += chunk;
+        console.log('📦 收到数据块 (字节数:', value.length, '):', chunk.substring(0, 100));
+        
+        // 即时处理可能跨越多个chunk的完整行
+        const lines = chunkBuffer.split('\n');
+        chunkBuffer = lines.pop() || '';
+
+        for (const line of lines) {
+          console.log('📝 处理行 (实时):', line);
+          if (line.startsWith('data: ')) {
+            const data = line.slice(6);
+            if (data === '[DONE]') {
+              console.log('🏁 收到完成信号');
+              break;
             }
+
+            try {
+              const event = JSON.parse(data);
+              console.log('📋 解析事件 (实时):', event);
+              
+              switch (event.type) {
+                case 'thinking':
+                  console.log('🤔 思考中 (实时):', event.message);
+                  const thinkingText = `🤔 ${event.message || '正在思考...'}`;
+                  
+                  setStreamingContent(thinkingText);
+                  setMessages(prev => 
+                    prev.map(msg => 
+                      msg.id === streamingMessageId
+                        ? { ...msg, content: thinkingText }
+                        : msg
+                    )
+                  );
+                  break;
+                  
+                case 'token':
+                  tokenCount++;
+                  console.log(`🔢 收到第${tokenCount}个token (实时):`, event.token);
+                  
+                  if (isThinking) {
+                    console.log('🔄 切换到token输出阶段 (实时)');
+                    isThinking = false;
+                    assistantContent = '';
+                  }
+                  
+                  assistantContent += event.token || '';
+                  console.log('🔢 累计内容长度 (实时):', assistantContent.length);
+                  
+                  setStreamingContent(assistantContent);
+                  setMessages(prev => {
+                    const updated = prev.map(msg => {
+                      if (msg.id === streamingMessageId) {
+                        console.log('🔢 更新流式消息 (实时):', msg.id, '新内容长度:', assistantContent.length);
+                        return { ...msg, content: assistantContent };
+                      }
+                      return msg;
+                    });
+                    return updated;
+                  });
+                  break;
+                  
+                case 'action_plan':
+                  console.log('📅 收到执行计划 (实时):', event.execution_steps);
+                  if (event.execution_steps) {
+                    executionSteps = event.execution_steps;
+                  }
+                  break;
+                  
+                case 'complete':
+                  console.log('✅ 流式完成 (实时)');
+                  setMessages(prev => 
+                    prev.map(msg => 
+                      msg.id === streamingMessageId
+                        ? { 
+                            ...msg, 
+                            isStreaming: false,
+                            content: assistantContent || msg.content,
+                            metadata: executionSteps.length > 0 ? { execution_steps: executionSteps } : undefined
+                          }
+                        : msg
+                    )
+                  );
+                  break;
+                  
+                case 'error':
+                  console.error('❌ 收到错误 (实时):', event.message);
+                  message.error(event.message || '处理出错');
+                  setMessages(prev => 
+                    prev.map(msg => 
+                      msg.id === streamingMessageId
+                        ? { ...msg, content: `❌ 错误: ${event.message || '处理失败'}`, isStreaming: false }
+                        : msg
+                    )
+                  );
+                  break;
+                  
+                default:
+                  console.warn('⚠️ 未知事件类型 (实时):', event.type, event);
+              }
+            } catch (e) {
+              console.warn('⚠️ 解析流式数据失败 (实时):', e, '原始数据:', data);
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+            }
+          } else if (line.trim()) {
+            console.log('🔍 非数据行 (实时):', line);
           }
         } catch (readError) {
           console.error('❌ 读取流式数据时出错:', readError);
@@ -741,8 +877,11 @@ ${step.command}
         await new Promise(resolve => setTimeout(resolve, 10));
       }
       
+<<<<<<< HEAD
       console.log('🏁 流式处理循环结束，streamCompleted:', streamCompleted);
       
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
       // 处理缓存中剩余的数据
       if (chunkBuffer.trim()) {
         console.log('📋 处理剩余数据:', chunkBuffer);
@@ -751,7 +890,11 @@ ${step.command}
       // 确保消息被标记为完成
       setMessages(prev => 
         prev.map(msg => 
+<<<<<<< HEAD
           msg.id === currentStreamingMessageId && msg.isStreaming
+=======
+          msg.id === streamingMessageId && msg.isStreaming
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
             ? { 
                 ...msg, 
                 isStreaming: false,
@@ -773,6 +916,7 @@ ${step.command}
       
       // 立即重置状态
       setStreaming(false);
+<<<<<<< HEAD
       setLoading(false);  // 确保加载状态也被重置
       setStreamingContent(''); // 清空流式内容
       setStreamingMessageId(''); // 清空流式消息ID
@@ -799,6 +943,10 @@ ${step.command}
         // 强制重新渲染
         setForceUpdate(prev => prev + 1);
       }, 500);
+=======
+      setStreamingContent(''); // 清空流式内容
+      setStreamingMessageId(''); // 清空流式消息ID
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
     }
   };
 
@@ -944,11 +1092,14 @@ ${step.command}
         </h3>
         <div style={{ fontSize: 12, color: '#8c8c8c', marginTop: 4 }}>
           创建时间: {session.created_at ? new Date(session.created_at).toLocaleString() : '未知'}
+<<<<<<< HEAD
           {(streaming || loading) && (
             <span style={{ marginLeft: 8, color: '#1890ff' }}>
               {streaming ? '💬 正在对话...' : '🔄 加载中...'}
             </span>
           )}
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
         </div>
       </div>
 
@@ -1000,6 +1151,7 @@ ${step.command}
             测试Ollama
           </Button>
           <Button
+<<<<<<< HEAD
             type="default"
             danger
             onClick={handleForceReset}
@@ -1011,6 +1163,8 @@ ${step.command}
             {(streaming || loading || inputDisabled) ? '重置' : '正常'}
           </Button>
           <Button
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
             type="primary"
             icon={<SendOutlined />}
             onClick={handleSendMessage}

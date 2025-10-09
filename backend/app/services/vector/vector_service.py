@@ -1,4 +1,5 @@
 """
+<<<<<<< HEAD
 增强向量服务
 支持多维度相似度计算和知识图谱关联
 """
@@ -576,6 +577,18 @@ class EnhancedVectorService:
             recommendations.append("建议更新内容以保持时效性")
         
         return recommendations
+=======
+简化的向量服务
+"""
+from typing import Optional
+
+
+class VectorService:
+    """简化的向量服务"""
+    
+    def __init__(self):
+        pass
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
 
 
 # 全局VectorService实例

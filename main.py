@@ -84,7 +84,11 @@ try:
     
     # 注册其他路由
     app.include_router(diagnosis_router, prefix="/api/v1", tags=["诊断服务"])
+<<<<<<< HEAD
     # app.include_router(streaming_router, prefix="/api/v1", tags=["流式接口"])  # 移除旧的流式接口
+=======
+    app.include_router(streaming_router, prefix="/api/v1", tags=["流式接口"])
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
     app.include_router(websocket_router, prefix="/api/v1", tags=["WebSocket"])
     app.include_router(knowledge_router, prefix="/api/v1", tags=["知识库"])
     
