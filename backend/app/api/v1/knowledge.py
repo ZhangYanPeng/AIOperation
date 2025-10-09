@@ -207,6 +207,55 @@ async def get_document(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/documents/{document_id}/download")
+async def download_document(
+    document_id: str,
+    vector_service: VectorService = Depends(get_vector_service),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session)
+):
+    """下载文档"""
+    from fastapi.responses import FileResponse
+    import os
+    
+    try:
+        # 获取文档信息
+        document = await vector_service.get_document(document_id)
+        
+        if not document:
+            raise HTTPException(status_code=404, detail="文档不存在")
+        
+        # 检查权限
+        if document.get("metadata", {}).get("user_id") != str(current_user.id):
+            raise HTTPException(status_code=403, detail="没有权限下载此文档")
+        
+        # 构建文件路径
+        filename = document.get("filename", "")
+        if not filename:
+            raise HTTPException(status_code=404, detail="文件名不存在")
+            
+        file_path = os.path.join(settings.files.upload_dir, f"{document_id}_{filename}")
+        
+        # 检查文件是否存在
+        if not os.path.exists(file_path):
+            raise HTTPException(status_code=404, detail="源文件不存在")
+        
+        logger.info(f"User {current_user.username} downloading document: {document_id}")
+        
+        # 返回文件响应
+        return FileResponse(
+            path=file_path,
+            filename=filename,
+            media_type='application/octet-stream'
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to download document: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.delete("/documents/{document_id}", response_model=Dict[str, Any])
 async def delete_document(
     document_id: str,

@@ -74,6 +74,18 @@ try:
 except Exception as e:
     logger.error("诊断路由加载失败", error=str(e))
 
+# 添加知识库路由
+try:
+    import sys
+    import os
+    # 添加上级目录到路径
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
+    from api.knowledge import router as knowledge_router
+    app.include_router(knowledge_router, prefix="/api/v1", tags=["知识库"])
+    logger.info("知识库路由加载成功")
+except Exception as e:
+    logger.error("知识库路由加载失败", error=str(e))
+
 # 全局异常处理
 @app.exception_handler(Exception)
 async def global_exception_handler(request, exc):

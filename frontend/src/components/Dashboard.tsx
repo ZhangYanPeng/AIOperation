@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Layout, Menu, Button, Avatar, Dropdown, message } from 'antd';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import {
   HomeOutlined,
   MessageOutlined,
@@ -12,6 +12,7 @@ import {
 } from '@ant-design/icons';
 import ChatInterface from './ChatInterface';
 import SessionList from './SessionList';
+import KnowledgeManagement from './KnowledgeManagement';
 import { DiagnosisSession } from '../services/diagnosis';
 
 const { Header, Sider, Content } = Layout;
@@ -24,14 +25,44 @@ interface DashboardProps {
 const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   const [currentSession, setCurrentSession] = useState<DiagnosisSession | null>(null);
   const [sessions, setSessions] = useState<DiagnosisSession[]>([]);
+  const navigate = useNavigate();
+  const location = useLocation();
 
   const handleSessionSelect = (session: DiagnosisSession) => {
     setCurrentSession(session);
+    navigate('/'); // 导航到聊天页面
   };
 
   const handleNewSession = (session: DiagnosisSession) => {
     setSessions([session, ...sessions]);
     setCurrentSession(session);
+  };
+
+  // 获取当前路径对应的菜单key
+  const getCurrentMenuKey = () => {
+    const path = location.pathname;
+    if (path === '/') return 'chat';
+    if (path === '/knowledge') return 'knowledge';
+    if (path === '/history') return 'history';
+    if (path === '/settings') return 'settings';
+    return 'chat';
+  };
+
+  const handleMenuClick = (key: string) => {
+    switch (key) {
+      case 'chat':
+        navigate('/');
+        break;
+      case 'knowledge':
+        navigate('/knowledge');
+        break;
+      case 'history':
+        navigate('/history');
+        break;
+      case 'settings':
+        navigate('/settings');
+        break;
+    }
   };
 
   const userMenu = (
@@ -74,14 +105,49 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
 
       <Layout>
         <Sider width={300} style={{ background: '#fff', borderRight: '1px solid #f0f0f0' }}>
-          <div style={{ padding: '16px 0' }}>
-            <SessionList
-              sessions={sessions}
-              onSessionSelect={handleSessionSelect}
-              currentSessionId={currentSession?.id}
-              onSessionsChange={setSessions}
+          {/* 导航菜单 */}
+          <div style={{ padding: '16px 12px', borderBottom: '1px solid #f0f0f0' }}>
+            <Menu
+              mode="vertical"
+              selectedKeys={[getCurrentMenuKey()]}
+              onClick={({ key }) => handleMenuClick(key)}
+              style={{ border: 'none' }}
+              items={[
+                {
+                  key: 'chat',
+                  icon: <MessageOutlined />,
+                  label: '智能诊断'
+                },
+                {
+                  key: 'knowledge',
+                  icon: <BookOutlined />,
+                  label: '知识库管理'
+                },
+                {
+                  key: 'history',
+                  icon: <HistoryOutlined />,
+                  label: '历史记录'
+                },
+                {
+                  key: 'settings',
+                  icon: <SettingOutlined />,
+                  label: '系统设置'
+                }
+              ]}
             />
           </div>
+          
+          {/* 会话列表只在聊天页面显示 */}
+          {getCurrentMenuKey() === 'chat' && (
+            <div style={{ padding: '16px 0' }}>
+              <SessionList
+                sessions={sessions}
+                onSessionSelect={handleSessionSelect}
+                currentSessionId={currentSession?.id}
+                onSessionsChange={setSessions}
+              />
+            </div>
+          )}
         </Sider>
 
         <Content style={{ background: '#fff' }}>
@@ -96,7 +162,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
               }
             />
             <Route path="/history" element={<div>历史记录页面</div>} />
-            <Route path="/knowledge" element={<div>知识库页面</div>} />
+            <Route path="/knowledge" element={<KnowledgeManagement />} />
             <Route path="/settings" element={<div>设置页面</div>} />
           </Routes>
         </Content>
