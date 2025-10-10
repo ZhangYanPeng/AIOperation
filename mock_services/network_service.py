@@ -1,23 +1,25 @@
 """
-模拟网管系统服务
+模拟网管系统服务 v2.1
 用于智能运维系统的接口调用测试
+支持级联自动执行和动态参数设置
 """
 
 from fastapi import FastAPI, HTTPException, Query, Path, Body
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Union
 import uvicorn
 import random
 import time
 from datetime import datetime, timedelta
 import json
 import asyncio
+from enum import Enum
 
 app = FastAPI(
-    title="模拟网管系统API",
-    description="用于智能运维系统测试的模拟网管接口",
-    version="1.0.0"
+    title="模拟网管系统API v2.1",
+    description="支持级联自动执行的智能运维网管接口",
+    version="2.1.0"
 )
 
 # 添加CORS中间件
@@ -29,7 +31,89 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 数据模型
+# 数据模型和枚举类型
+class DeviceStatus(str, Enum):
+    ONLINE = "online"
+    OFFLINE = "offline"
+    DEGRADED = "degraded"
+    MAINTENANCE = "maintenance"
+
+class ConnectivityStatus(str, Enum):
+    FULLY_REACHABLE = "fully_reachable"
+    REACHABLE_WITH_LOSS = "reachable_with_loss"
+    BARELY_REACHABLE = "barely_reachable"
+    UNREACHABLE = "unreachable"
+
+class AvailabilityStatus(str, Enum):
+    AVAILABLE = "available"
+    IN_USE = "in_use"
+    RESERVED = "reserved"
+    CONFLICT = "conflict"
+
+class UtilizationLevel(str, Enum):
+    LOW = "low"
+    NORMAL = "normal"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+# DNS解析请求模型
+class DNSResolveRequest(BaseModel):
+    domain: str = Field(..., description="要解析的域名")
+    record_type: str = Field("A", description="DNS记录类型")
+    dns_server: str = Field("auto", description="DNS服务器")
+    timeout: int = Field(5, description="超时时间")
+
+# 连通性测试请求模型
+class PingRequest(BaseModel):
+    target: str = Field(..., description="目标IP地址")
+    source: Optional[str] = Field("auto", description="源IP地址")
+    count: int = Field(5, description="ping包数量")
+    timeout: int = Field(3, description="超时时间")
+    packet_size: int = Field(64, description="数据包大小")
+
+class TracerouteRequest(BaseModel):
+    target: str = Field(..., description="目标IP地址")
+    max_hops: int = Field(30, description="最大跳数")
+    timeout: int = Field(3, description="超时时间")
+
+class PortScanRequest(BaseModel):
+    target: str = Field(..., description="目标IP地址")
+    ports: List[int] = Field(..., description="要扫描的端口列表")
+    scan_type: str = Field("tcp", description="扫描类型")
+    timeout: int = Field(3, description="超时时间")
+
+class HTTPCheckRequest(BaseModel):
+    url: str = Field(..., description="要检查的URL")
+    method: str = Field("GET", description="HTTP方法")
+    timeout: int = Field(10, description="超时时间")
+    follow_redirects: bool = Field(True, description="是否跟随重定向")
+    verify_ssl: bool = Field(True, description="是否验证SSL")
+    headers: Optional[Dict[str, str]] = Field(None, description="请求头")
+
+# IP地址分配请求模型
+class IPAssignRequest(BaseModel):
+    ip_address: str = Field(..., description="要分配的IP地址")
+    mac_address: str = Field(..., description="MAC地址")
+    hostname: str = Field(..., description="主机名")
+    assignment_type: str = Field("static", description="分配类型")
+    description: Optional[str] = Field(None, description="描述")
+
+# SNMP查询请求模型
+class SNMPBulkQueryRequest(BaseModel):
+    devices: List[str] = Field(..., description="设备IP列表")
+    oids: List[str] = Field(..., description="OID列表")
+    community: str = Field("public", description="SNMP团体名")
+    timeout: int = Field(5, description="超时时间")
+
+# 端口配置请求模型
+class PortConfigRequest(BaseModel):
+    admin_status: Optional[str] = Field(None, description="管理状态")
+    speed: Optional[str] = Field(None, description="端口速度")
+    duplex: Optional[str] = Field(None, description="双工模式")
+    vlan_id: Optional[int] = Field(None, description="VLAN ID")
+    description: Optional[str] = Field(None, description="端口描述")
+
+# 响应模型
 class DeviceInfo(BaseModel):
     ip: str = Field(..., description="设备IP地址")
     hostname: str = Field(..., description="设备主机名")
@@ -106,24 +190,328 @@ MOCK_PORTS = [
 async def root():
     """根路径，返回API信息"""
     return {
-        "service": "模拟网管系统",
-        "version": "1.0.0",
+        "service": "模拟网管系统 v2.1",
+        "version": "2.1.0",
         "status": "running",
         "timestamp": datetime.now().isoformat(),
+        "features": [
+            "级联自动执行",
+            "动态参数设置",
+            "AI智能建议"
+        ],
         "endpoints": [
-            "/api/network/devices",
-            "/api/network/topology",
-            "/api/network/connectivity/test",
-            "/api/switch/ports",
-            "/api/monitoring/performance",
-            "/api/security/status"
+            "/api/v1/dns/resolve",
+            "/api/v1/connectivity/ping",
+            "/api/v1/connectivity/traceroute",
+            "/api/v1/connectivity/port-scan",
+            "/api/v1/connectivity/http-check",
+            "/api/v1/devices",
+            "/api/v1/devices/{device_id}/ports",
+            "/api/v1/ip-management/subnets",
+            "/api/v1/ip-management/ip-address/{ip_address}",
+            "/api/v1/snmp/bulk-query"
         ]
     }
 
-@app.get("/health")
-async def health_check():
-    """健康检查接口"""
-    return {"status": "healthy", "timestamp": datetime.now().isoformat()}
+# =============================================================================
+# DNS解析服务
+# =============================================================================
+
+@app.post("/api/v1/dns/resolve")
+async def dns_resolve(request: DNSResolveRequest):
+    """解析域名对应的IP地址"""
+    await asyncio.sleep(random.uniform(0.1, 0.5))  # 模拟DNS查询时间
+    
+    # 模拟不同DNS服务器的解析结果
+    mock_domains = {
+        "www.example.com": {
+            "8.8.8.8": ["93.184.216.34", "93.184.216.35"],
+            "1.1.1.1": ["198.51.100.10", "198.51.100.11"]
+        },
+        "www.company.com": {
+            "8.8.8.8": ["203.123.45.67", "203.123.45.68"],
+            "1.1.1.1": ["198.51.100.10", "198.51.100.11"]
+        },
+        "baidu.com": {
+            "8.8.8.8": ["220.181.57.216", "220.181.57.217"],
+            "1.1.1.1": ["220.181.57.216", "220.181.57.217"]
+        }
+    }
+    
+    domain = request.domain.lower()
+    dns_server = request.dns_server if request.dns_server != "auto" else "8.8.8.8"
+    
+    if domain in mock_domains and dns_server in mock_domains[domain]:
+        resolved_ips = mock_domains[domain][dns_server]
+    elif domain in mock_domains:
+        # 使用默认DNS服务器的结果
+        resolved_ips = list(mock_domains[domain].values())[0]
+    else:
+        # 随机生成IP地址
+        resolved_ips = [f"192.168.1.{random.randint(100, 200)}", f"192.168.1.{random.randint(100, 200)}"]
+    
+    return {
+        "code": 200,
+        "message": "DNS resolution completed",
+        "data": {
+            "query_id": f"dns_{int(time.time())}_{random.randint(1000, 9999)}",
+            "domain": request.domain,
+            "record_type": request.record_type,
+            "status": "success",
+            "records": [
+                {
+                    "type": request.record_type,
+                    "value": ip,
+                    "ttl": random.randint(300, 3600),
+                    "priority": None
+                }
+                for ip in resolved_ips
+            ],
+            "resolved_ips": resolved_ips,  # 用于后续自动化步骤
+            "primary_ip": resolved_ips[0],  # 主要IP地址（用于后续ping测试）
+            "dns_server_used": dns_server,
+            "query_time": datetime.now().isoformat(),
+            "response_time_ms": random.randint(20, 100)
+        }
+    }
+
+@app.post("/api/v1/dns/reverse")
+async def dns_reverse(ip_address: str = Body(..., embed=True)):
+    """执行反向DNS查询"""
+    await asyncio.sleep(random.uniform(0.1, 0.3))
+    
+    # 模拟反向DNS结果
+    mock_reverse = {
+        "93.184.216.34": ["www.example.com", "example.com"],
+        "198.51.100.10": ["www.company.com", "company.com"],
+        "220.181.57.216": ["baidu.com", "www.baidu.com"]
+    }
+    
+    hostnames = mock_reverse.get(ip_address, [f"host-{ip_address.replace('.', '-')}.local"])
+    
+    return {
+        "code": 200,
+        "message": "Reverse DNS lookup completed",
+        "data": {
+            "query_id": f"rdns_{int(time.time())}_{random.randint(1000, 9999)}",
+            "ip_address": ip_address,
+            "status": "success",
+            "hostnames": hostnames,
+            "primary_hostname": hostnames[0],
+            "query_time": datetime.now().isoformat(),
+            "response_time_ms": random.randint(15, 50)
+        }
+    }
+
+# =============================================================================
+# 连通性测试服务
+# =============================================================================
+
+@app.post("/api/v1/connectivity/ping")
+async def connectivity_ping(request: PingRequest):
+    """执行PING连通性测试"""
+    await asyncio.sleep(random.uniform(0.5, 2.0))  # 模拟ping测试时间
+    
+    target = request.target
+    count = request.count
+    
+    # 模拟不同网络环境的连通性
+    if target.startswith("192.168.1."):
+        # 内网地址，通常连通性好
+        packet_loss_rate = random.uniform(0, 0.05)
+        avg_rtt = random.uniform(1, 5)
+    elif target.startswith("203.123.45."):
+        # 模拟问题IP，连通性差
+        packet_loss_rate = random.uniform(0.8, 1.0)
+        avg_rtt = random.uniform(50, 100) if packet_loss_rate < 1.0 else 0
+    elif target in ["8.8.8.8", "1.1.1.1", "114.114.114.114"]:
+        # 公共DNS服务器
+        packet_loss_rate = random.uniform(0, 0.02)
+        avg_rtt = random.uniform(15, 30)
+    else:
+        # 其他地址
+        packet_loss_rate = random.uniform(0, 0.3)
+        avg_rtt = random.uniform(10, 80)
+    
+    packets_received = int(count * (1 - packet_loss_rate))
+    
+    # 确定连通性状态
+    if packet_loss_rate == 0:
+        connectivity_status = ConnectivityStatus.FULLY_REACHABLE
+    elif packet_loss_rate <= 0.05:
+        connectivity_status = ConnectivityStatus.FULLY_REACHABLE
+    elif packet_loss_rate <= 0.5:
+        connectivity_status = ConnectivityStatus.REACHABLE_WITH_LOSS
+    elif packet_loss_rate < 1.0:
+        connectivity_status = ConnectivityStatus.BARELY_REACHABLE
+    else:
+        connectivity_status = ConnectivityStatus.UNREACHABLE
+    
+    # 生成后续建议操作
+    next_suggested_actions = []
+    if connectivity_status == ConnectivityStatus.UNREACHABLE:
+        next_suggested_actions.append({
+            "action": "traceroute",
+            "reason": "unreachable_target",
+            "parameters": {
+                "target": target
+            }
+        })
+    elif connectivity_status == ConnectivityStatus.REACHABLE_WITH_LOSS:
+        next_suggested_actions.append({
+            "action": "traceroute",
+            "reason": "high_packet_loss",
+            "parameters": {
+                "target": target
+            }
+        })
+        next_suggested_actions.append({
+            "action": "port_scan",
+            "reason": "verify_services",
+            "parameters": {
+                "target": target,
+                "ports": [80, 443, 22]
+            }
+        })
+    
+    return {
+        "code": 200,
+        "message": "Ping test completed",
+        "data": {
+            "test_id": f"ping_{int(time.time())}_{random.randint(1000, 9999)}",
+            "target": target,
+            "source": request.source,
+            "packets_sent": count,
+            "packets_received": packets_received,
+            "packet_loss": f"{packet_loss_rate * 100:.1f}%",
+            "packet_loss_rate": packet_loss_rate,
+            "min_rtt": avg_rtt * 0.8 if packets_received > 0 else None,
+            "max_rtt": avg_rtt * 1.5 if packets_received > 0 else None,
+            "avg_rtt": avg_rtt if packets_received > 0 else None,
+            "std_dev": avg_rtt * 0.2 if packets_received > 0 else None,
+            "status": "completed",
+            "connectivity_status": connectivity_status.value,
+            "details": [
+                {
+                    "sequence": i + 1,
+                    "rtt": avg_rtt * random.uniform(0.8, 1.2) if random.random() > packet_loss_rate else None,
+                    "status": "success" if random.random() > packet_loss_rate else "timeout"
+                }
+                for i in range(count)
+            ],
+            "start_time": datetime.now().isoformat(),
+            "end_time": (datetime.now() + timedelta(seconds=count)).isoformat(),
+            "next_suggested_actions": next_suggested_actions
+        }
+    }
+
+@app.post("/api/v1/connectivity/traceroute")
+async def connectivity_traceroute(request: TracerouteRequest):
+    """执行路由跟踪测试"""
+    await asyncio.sleep(random.uniform(2.0, 5.0))  # 模拟traceroute时间
+    
+    target = request.target
+    max_hops = min(request.max_hops, 15)  # 限制最大跳数
+    
+    # 模拟路由路径
+    common_hops = [
+        {"hop": 1, "ip": "192.168.1.1", "hostname": "gateway.local", "avg_rtt": 1.2, "status": "success"},
+        {"hop": 2, "ip": "10.0.0.1", "hostname": None, "avg_rtt": 5.4, "status": "success"},
+        {"hop": 3, "ip": "172.16.1.1", "hostname": "isp-gateway", "avg_rtt": 15.2, "status": "success"}
+    ]
+    
+    hops = common_hops.copy()
+    reached_target = True
+    bottleneck_hop = None
+    
+    # 模拟不同情况
+    if target.startswith("203.123.45."):
+        # 模拟不可达的目标
+        reached_target = False
+        bottleneck_hop = {"hop_number": 3, "ip": "172.16.1.1", "reason": "last_reachable_hop"}
+        for i in range(4, min(max_hops + 1, 8)):
+            hops.append({"hop": i, "ip": None, "hostname": None, "avg_rtt": None, "status": "timeout"})
+    else:
+        # 模拟正常路由
+        for i in range(4, min(max_hops + 1, 12)):
+            delay = 15 + (i - 3) * random.uniform(5, 15)
+            if i == 8:  # 模拟瓶颈
+                delay *= 3
+                bottleneck_hop = {"hop_number": i, "ip": f"203.{random.randint(1, 255)}.{random.randint(1, 255)}.1", "reason": "highest_latency"}
+            
+            hops.append({
+                "hop": i,
+                "ip": f"203.{random.randint(1, 255)}.{random.randint(1, 255)}.{random.randint(1, 10)}",
+                "hostname": None,
+                "avg_rtt": delay,
+                "status": "success"
+            })
+        
+        # 最后一跳到达目标
+        hops.append({
+            "hop": len(hops) + 1,
+            "ip": target,
+            "hostname": None,
+            "avg_rtt": hops[-1]["avg_rtt"] + random.uniform(1, 5),
+            "status": "success"
+        })
+    
+    # 计算网络路径分析
+    total_latency = hops[-1]["avg_rtt"] if reached_target and hops[-1]["avg_rtt"] else 0
+    major_delays = []
+    
+    for i in range(1, len(hops)):
+        if hops[i]["avg_rtt"] and hops[i-1]["avg_rtt"]:
+            delay_increase = hops[i]["avg_rtt"] - hops[i-1]["avg_rtt"]
+            if delay_increase > 20:
+                major_delays.append({
+                    "between_hops": [hops[i-1]["hop"], hops[i]["hop"]],
+                    "delay_increase": delay_increase,
+                    "possible_cause": "wan_link" if delay_increase > 50 else "congestion"
+                })
+    
+    # 生成后续建议
+    next_suggested_actions = []
+    if not reached_target and bottleneck_hop:
+        next_suggested_actions.append({
+            "action": "ping",
+            "reason": "test_bottleneck_hop",
+            "parameters": {
+                "target": bottleneck_hop["ip"],
+                "count": 10
+            }
+        })
+    
+    return {
+        "code": 200,
+        "message": "Traceroute completed",
+        "data": {
+            "test_id": f"trace_{int(time.time())}_{random.randint(1000, 9999)}",
+            "target": target,
+            "hops": [
+                {
+                    "hop": hop["hop"],
+                    "ip": hop["ip"],
+                    "hostname": hop["hostname"],
+                    "rtt": [hop["avg_rtt"] * random.uniform(0.9, 1.1) for _ in range(3)] if hop["avg_rtt"] else [None, None, None],
+                    "avg_rtt": hop["avg_rtt"],
+                    "status": hop["status"]
+                }
+                for hop in hops
+            ],
+            "total_hops": len(hops),
+            "reached_target": reached_target,
+            "bottleneck_hop": bottleneck_hop,
+            "network_path_analysis": {
+                "total_latency": total_latency,
+                "major_delays": major_delays
+            },
+            "status": "completed",
+            "start_time": datetime.now().isoformat(),
+            "end_time": (datetime.now() + timedelta(seconds=max_hops)).isoformat(),
+            "next_suggested_actions": next_suggested_actions
+        }
+    }
 
 @app.get("/metrics")
 async def prometheus_metrics():

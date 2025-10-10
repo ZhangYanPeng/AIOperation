@@ -59,16 +59,19 @@
    - API调用：`GET /devices?device_type=switch&status=offline`
    - 检查是否有离线的交换机设备
    - 记录离线设备信息
+   - **自动参数设置**：将离线设备ID传递给后续步骤
 
 2. 检查设备详细状态
    - API调用：`GET /devices/{device_id}/status`
    - 获取CPU使用率、内存使用率、温度等关键指标
    - 检查设备健康评分和告警信息
+   - **结果解析**：提取 `health_score`、`cpu_usage` 等关键指标
 
 3. 获取端口状态信息
    - API调用：`GET /devices/{device_id}/ports?status=down`
    - 筛选出处于down状态的端口
    - 检查端口错误统计信息
+   - **动态参数**：基于设备状态自动确定需要检查的端口
 
 **接口调用示例**：
 ```json
@@ -76,6 +79,8 @@
 GET /devices/SW-001/ports?status=down
 {
   "data": {
+    "device_id": "SW-001",
+    "total_ports": 48,
     "ports": [
       {
         "port_id": "Gi0/15",
@@ -84,12 +89,20 @@ GET /devices/SW-001/ports?status=down
         "statistics": {
           "errors_in": 150,
           "errors_out": 25
-        }
+        },
+        "last_change": "2024-01-15T10:30:00Z"
       }
-    ]
+    ],
+    "problem_ports_list": ["Gi0/15"],  // 用于后续自动处理
+    "error_threshold_exceeded": true    // 自动判断标志
   }
 }
 ```
+
+**返回字段说明**：
+- `problem_ports_list`: 问题端口列表（用于批量自动处理）
+- `error_threshold_exceeded`: 错误率是否超过阈值（用于自动判断处理方式）
+- `statistics.errors_in/out`: 端口错误统计（用于判断端口健康状态）
 
 **故障处理**：
 - 如发现端口down且有错误统计增长，执行端口重启
@@ -107,23 +120,26 @@ GET /devices/SW-001/ports?status=down
    - API调用：`POST /connectivity/ping`
    - 测试网关、DNS服务器、关键服务器的连通性
    - 分析丢包率和延迟时间
+   - **动态目标设定**：基于第一步的设备发现结果自动设定测试目标
 
 2. 路由跟踪测试
    - API调用：`POST /connectivity/traceroute`
    - 当ping测试失败时，跟踪数据包路径
    - 定位网络中断点
+   - **级联触发**：基于 `connectivity_status` 自动决定是否执行
 
 3. 端口扫描测试
    - API调用：`POST /connectivity/port-scan`
    - 测试关键服务端口的可达性
    - 验证防火墙和服务状态
+   - **参数传递**：目标IP从前一步获取
 
 **接口调用示例**：
 ```json
 // ping连通性测试
 POST /connectivity/ping
 {
-  "target": "192.168.1.100",
+  "target": "${previous_result.gateway_ip}",  // 动态参数设置
   "count": 10,
   "timeout": 5
 }
@@ -132,14 +148,31 @@ POST /connectivity/ping
 {
   "code": 200,
   "data": {
+    "target": "192.168.1.1",
     "packets_sent": 10,
     "packets_received": 8,
     "packet_loss": "20%",
+    "packet_loss_rate": 0.2,
     "avg_rtt": 5.6,
-    "status": "partial_success"
+    "connectivity_status": "reachable_with_loss",
+    "status": "partial_success",
+    "next_suggested_actions": [
+      {
+        "action": "traceroute",
+        "reason": "high_packet_loss",
+        "parameters": {
+          "target": "192.168.1.1"
+        }
+      }
+    ]
   }
 }
 ```
+
+**返回字段说明**：
+- `connectivity_status`: 连通性状态枚举值（用于自动判断后续操作）
+- `packet_loss_rate`: 丢包率数值形式（用于阈值判断）
+- `next_suggested_actions`: AI智能推荐的后续步骤（用于级联自动执行）
 
 **结果分析**：
 - 丢包率 > 10%：可能存在网络拥塞或设备故障
@@ -157,16 +190,19 @@ POST /connectivity/ping
    - API调用：`GET /ip-management/subnets`
    - 获取VLAN配置、DHCP范围、网关信息
    - 分析IP地址池使用率
+   - **结果解析**：提取 `utilization_level`、`gateway` 等关键信息
 
 2. 查询具体IP地址状态
    - API调用：`GET /ip-management/ip-address/{ip_address}`
    - 检查IP地址分配状态和设备绑定信息
    - 验证MAC地址映射关系
+   - **动态参数**：目标IP地址从网络扫描结果获取
 
 3. 检测IP地址冲突
    - 通过设备MAC地址和IP地址映射关系分析
    - 识别重复分配的IP地址
    - 记录冲突设备信息
+   - **自动识别**：基于 `availability_status` 和 `online_status` 判断
 
 **接口调用示例**：
 ```json
@@ -178,14 +214,34 @@ GET /ip-management/ip-address/192.168.1.100
     "ip_address": "192.168.1.100",
     "status": "assigned",
     "assignment_type": "static",
+    "availability_status": "in_use",
     "device_info": {
       "hostname": "server-01",
       "mac_address": "00:1a:2b:3c:4d:5e",
+      "online_status": "online",
       "last_seen": "2024-01-15T14:30:00Z"
+    },
+    "subnet": {
+      "network": "192.168.1.0/24",
+      "vlan_id": 100,
+      "gateway": "192.168.1.1"
+    },
+    "connectivity_info": {
+      "reachable": true,
+      "avg_response_time": 1.2
+    },
+    "conflict_detection": {
+      "has_conflict": false,
+      "conflict_devices": []
     }
   }
 }
 ```
+
+**返回字段说明**：
+- `availability_status`: IP可用性状态（用于自动判断冲突）
+- `online_status`: 设备在线状态（用于冲突解决优先级）
+- `conflict_detection`: 冲突检测结果（用于自动处理）
 
 **常见问题处理**：
 - IP冲突：释放冲突IP，重新分配新地址
@@ -277,7 +333,199 @@ POST /snmp/bulk-query
    }
    ```
 
-### 处置步骤
+### 级联自动执行流程示例
+
+#### 场景：LAN网络断线问题自动排查
+
+**用户反馈**：“办公区的多台电脑无法上网，网络断线了”
+
+**第1步：设备状态检查（自动执行）**
+```json
+// 自动执行
+GET /devices?device_type=switch&status=all
+
+// 返回结果
+{
+  "data": {
+    "devices": [
+      {
+        "device_id": "SW-001",
+        "status": "online",
+        "health_score": 65,  // 健康评分下降
+        "alerts": [
+          {
+            "severity": "warning",
+            "message": "Multiple port errors detected"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+**第2步：问题端口检查（自动执行 - 基于第1步结果）**
+```json
+// 动态参数：从第1步自动获取 device_id
+GET /devices/${previous_result.data.devices[0].device_id}/ports?status=down
+
+// 实际请求
+GET /devices/SW-001/ports?status=down
+
+// 返回结果
+{
+  "data": {
+    "problem_ports_list": ["Gi0/15", "Gi0/16"],
+    "error_threshold_exceeded": true,
+    "ports": [
+      {
+        "port_id": "Gi0/15",
+        "status": "down",
+        "statistics": {
+          "errors_in": 1500,
+          "errors_out": 25
+        }
+      }
+    ]
+  }
+}
+```
+
+**第3步：网络连通性测试（自动执行 - 基于第2步结果）**
+```json
+// 条件触发：如果 error_threshold_exceeded = true，自动测试网关连通性
+POST /connectivity/ping
+{
+  "target": "192.168.1.1",  // 网关IP
+  "count": 10
+}
+
+// 返回结果
+{
+  "data": {
+    "connectivity_status": "reachable_with_loss",
+    "packet_loss_rate": 0.25,
+    "next_suggested_actions": [
+      {
+        "action": "check_switch_performance",
+        "parameters": {
+          "device_id": "SW-001"
+        }
+      }
+    ]
+  }
+}
+```
+
+**第4步：交换机性能检查（自动执行 - 基于AI建议）**
+```json
+// 基于第3步的 next_suggested_actions 自动执行
+POST /snmp/bulk-query
+{
+  "devices": ["${previous_device_ip}"],  // 动态获取设备IP
+  "oids": [
+    "1.3.6.1.2.1.25.1.5.0",  // CPU使用率
+    "1.3.6.1.2.1.25.2.2.0"   // 内存使用率
+  ]
+}
+
+// 返回结果
+{
+  "data": {
+    "results": [
+      {
+        "device_ip": "192.168.1.10",
+        "values": [
+          {"oid": "1.3.6.1.2.1.25.1.5.0", "value": "95"},  // CPU过95%
+          {"oid": "1.3.6.1.2.1.25.2.2.0", "value": "88"}   // 内存袈88%
+        ]
+      }
+    ],
+    "performance_analysis": {
+      "cpu_overload": true,
+      "memory_pressure": true,
+      "recommended_action": "port_restart"
+    }
+  }
+}
+```
+
+**第5步：自动修复操作（自动执行 - 基于性能分析）**
+```json
+// 条件触发：如果 recommended_action = "port_restart"
+// 批量重启问题端口
+for port_id in previous_result.data.problem_ports_list:
+  // 1. 禁用端口
+  PUT /devices/SW-001/ports/${port_id}/config
+  {
+    "admin_status": "down"
+  }
+  
+  // 2. 等待10秒后启用
+  PUT /devices/SW-001/ports/${port_id}/config
+  {
+    "admin_status": "up",
+    "description": "Auto-restarted due to high error rate"
+  }
+```
+
+**第6步：效果验证（自动执行 - 修复后验证）**
+```json
+// 重新检查端口状态
+GET /devices/SW-001/ports?port_id=Gi0/15,Gi0/16
+
+// 返回结果
+{
+  "data": {
+    "ports": [
+      {
+        "port_id": "Gi0/15",
+        "status": "up",  // 恢复正常
+        "statistics": {
+          "errors_in": 0,  // 错误清零
+          "errors_out": 0
+        }
+      }
+    ],
+    "recovery_status": "successful",
+    "network_connectivity_restored": true
+  }
+}
+```
+
+#### 动态参数传递策略
+
+1. **设备ID传递**：
+   - 第1步 → 第2步：`${previous_result.data.devices[0].device_id}`
+
+2. **问题端口列表传递**：
+   - 第2步 → 第5步：`${previous_result.data.problem_ports_list}`
+
+3. **条件判断逻辑**：
+   ```javascript
+   if (previous_result.data.error_threshold_exceeded) {
+     next_action = "connectivity_test";
+   }
+   if (previous_result.data.performance_analysis.recommended_action === "port_restart") {
+     next_action = "batch_port_restart";
+   }
+   ```
+
+4. **批量操作循环**：
+   ```javascript
+   for (port_id of previous_result.data.problem_ports_list) {
+     restart_port(device_id, port_id);
+   }
+   ```
+
+#### 自动化效果
+
+- **传统方式**：30-60分钟人工排查
+- **自动化方式**：3-5分钟级联自动执行
+- **准确率提升**：避免人为操作疑漏
+- **标准化流程**：所有步骤自动记录和可复现
+
+### 故障处理
 
 #### IP冲突问题处置
 
@@ -588,14 +836,29 @@ POST /snmp/bulk-query
    ```json
    GET /devices?device_type=switch&status=all
    // 检查交换机状态，发现SW-001健康评分下降
-   ```
-
-2. 端口状态分析
-   ```json
-   GET /devices/SW-001/ports?status=all
-   // 发现多个端口errors_in统计增长
    {
      "data": {
+       "devices": [
+         {
+           "device_id": "SW-001",
+           "health_score": 65,
+           "status": "degraded"
+         }
+       ]
+     }
+   }
+   ```
+
+2. 端口状态分析（动态参数）
+   ```json
+   // 自动使用第1步的device_id
+   GET /devices/${previous_result.data.devices[0].device_id}/ports?status=all
+   
+   // 实际请求
+   GET /devices/SW-001/ports?status=all
+   {
+     "data": {
+       "problem_ports_list": ["Gi0/15"],
        "ports": [
          {
            "port_id": "Gi0/15",
@@ -605,25 +868,45 @@ POST /snmp/bulk-query
              "errors_out": 25
            }
          }
-       ]
+       ],
+       "error_analysis": {
+         "high_error_ports": ["Gi0/15"],
+         "recommended_action": "port_restart"
+       }
      }
    }
    ```
 
-3. 连通性测试
+3. 连通性测试（级联执行）
    ```json
+   // 条件触发：基于第2步的 recommended_action
    POST /connectivity/ping
    {
      "target": "192.168.1.100",
      "count": 20
    }
-   // 结果显示间歇性丢包，packet_loss: "15%"
+   // 结果显示间歇性丢包，connectivity_status: "reachable_with_loss"
+   {
+     "data": {
+       "packet_loss_rate": 0.15,
+       "connectivity_status": "reachable_with_loss",
+       "next_suggested_actions": [
+         {
+           "action": "port_restart",
+           "parameters": {
+             "device_id": "SW-001",
+             "port_list": ["Gi0/15"]
+           }
+         }
+       ]
+     }
+   }
    ```
 
-4. 自动处置操作
+4. 自动处置操作（基于AI建议）
    ```json
-   // 重启问题端口
-   PUT /devices/SW-001/ports/Gi0/15/config
+   // 自动执行端口重启，参数从第3步获取
+   PUT /devices/${previous_result.suggested_action.parameters.device_id}/ports/Gi0/15/config
    {
      "admin_status": "down"
    }
@@ -631,7 +914,7 @@ POST /snmp/bulk-query
    PUT /devices/SW-001/ports/Gi0/15/config
    {
      "admin_status": "up",
-     "description": "Port restarted due to high error rate"
+     "description": "Auto-restarted due to high error rate"
    }
    ```
 
@@ -790,9 +1073,16 @@ POST /snmp/bulk-query
 - 版本1.1 (2024-01-25): 增加案例研究和预防措施
 - 版本1.2 (2024-02-01): 完善故障处理流程和接口调用
 - **版本2.0 (2025-01-15): 重大更新 - 集成真实网管API接口**
-  - 根据实际网管系统API重新设计排查步骤
+  - 根据实际网管系络API重新设计排查步骤
   - 所有接口调用更换为真实可用的REST API
   - 新增批量自动化处理流程
   - 更新案例研究，包含完整的API调用示例
   - 支持真正的自动化故障诊断和处置
   - 集成SNMP监控、IP地址管理、设备状态等功能
+- **版本2.1 (2025-01-16): 级联自动执行增强**
+  - 新增完整的级联自动执行流程示例
+  - 支持动态参数传递和条件触发
+  - 增加返回字段详细说明和使用场景
+  - 优化案例研究，展示完整的动态参数设置
+  - 支持AI智能建议和自动判断逻辑
+  - 实现真正的“一键自动诊断”功能
