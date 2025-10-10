@@ -43,7 +43,9 @@ const App: React.FC = () => {
   }, []);
 
   const handleLogin = (userData: User) => {
+    console.log('🎆 App.tsx 收到登录回调:', userData);
     setUser(userData);
+    console.log('🔄 用户状态已更新，应该触发路由跳转');
     message.success('登录成功！');
   };
 
@@ -62,6 +64,9 @@ const App: React.FC = () => {
     );
   }
 
+  // 添加调试日志
+  console.log('🗺️ 渲染路由, 当前用户状态:', user);
+
   return (
     <Layout style={{ minHeight: '100vh' }}>
       <Content>
@@ -69,16 +74,44 @@ const App: React.FC = () => {
           <Route 
             path="/login" 
             element={
-              user ? <Navigate to="/" replace /> : <Login onLogin={handleLogin} />
+              user ? (
+                <>
+                  {(() => {
+                    console.log('🚫 用户已登录，重定向到主页');
+                    return null;
+                  })()}
+                  <Navigate to="/" replace />
+                </>
+              ) : (
+                <>
+                  {(() => {
+                    console.log('🔑 显示登录页面');
+                    return null;
+                  })()}
+                  <Login onLogin={handleLogin} />
+                </>
+              )
             } 
           />
           <Route 
             path="/*" 
             element={
               user ? (
-                <Dashboard user={user} onLogout={handleLogout} />
+                <>
+                  {(() => {
+                    console.log('🏠 用户已登录，显示主页');
+                    return null;
+                  })()}
+                  <Dashboard user={user} onLogout={handleLogout} />
+                </>
               ) : (
-                <Navigate to="/login" replace />
+                <>
+                  {(() => {
+                    console.log('🚫 用户未登录，重定向到登录页');
+                    return null;
+                  })()}
+                  <Navigate to="/login" replace />
+                </>
               )
             } 
           />

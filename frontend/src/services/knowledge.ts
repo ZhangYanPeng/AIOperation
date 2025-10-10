@@ -1,4 +1,33 @@
 import api from './api';
+import axios from 'axios';
+
+// 知识库专用API实例（连接增强版服务）
+const knowledgeApi = axios.create({
+  baseURL: 'http://localhost:8003/api/v1',
+  timeout: 300000,
+});
+
+// 知识库API不需要认证（独立服务）
+knowledgeApi.interceptors.request.use(
+  (config) => {
+    console.log('📚 知识库API请求:', config.method?.toUpperCase(), config.url);
+    return config;
+  },
+  (error) => {
+    return Promise.reject(error);
+  }
+);
+
+knowledgeApi.interceptors.response.use(
+  (response) => {
+    console.log('✅ 知识库API响应:', response.status, response.config.url);
+    return response;
+  },
+  (error) => {
+    console.error('❌ 知识库API错误:', error.response?.status, error.config?.url, error.message);
+    return Promise.reject(error);
+  }
+);
 
 // 知识库文档接口
 export interface KnowledgeDocument {
@@ -75,7 +104,7 @@ export const knowledgeService = {
       tags.forEach(tag => params.append('tags', tag));
     }
     
-    const response = await api.get(`/knowledge/documents?${params.toString()}`);
+    const response = await knowledgeApi.get(`/knowledge/documents?${params.toString()}`);
     return response.data;
   },
 
@@ -86,17 +115,17 @@ export const knowledgeService = {
     formData.append('category', category);
     formData.append('document_type', getDocumentType(file));
     
-    // 添加标签
-    tags.forEach(tag => {
-      formData.append('tags', tag);
-    });
+    // 添加标签（转换为逗号分隔的字符串）
+    if (tags && tags.length > 0) {
+      formData.append('tags', tags.join(','));
+    }
     
     // 添加标题（可选）
     if (title) {
       formData.append('title', title);
     }
     
-    const response = await api.post('/knowledge/documents', formData, {
+    const response = await knowledgeApi.post('/knowledge/documents', formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
@@ -107,23 +136,23 @@ export const knowledgeService = {
 
   // 获取文档详情
   async getDocument(documentId: string): Promise<KnowledgeDocument> {
-    const response = await api.get(`/knowledge/documents/${documentId}`);
+    const response = await knowledgeApi.get(`/knowledge/documents/${documentId}`);
     return response.data;
   },
 
   // 更新文档信息
   async updateDocument(documentId: string, updates: UpdateDocumentRequest): Promise<void> {
-    await api.put(`/knowledge/documents/${documentId}`, updates);
+    await knowledgeApi.put(`/knowledge/documents/${documentId}`, updates);
   },
 
   // 删除文档
   async deleteDocument(documentId: string): Promise<void> {
-    await api.delete(`/knowledge/documents/${documentId}`);
+    await knowledgeApi.delete(`/knowledge/documents/${documentId}`);
   },
 
   // 下载文档
   async downloadDocument(documentId: string): Promise<Blob> {
-    const response = await api.get(`/knowledge/documents/${documentId}/download`, {
+    const response = await knowledgeApi.get(`/knowledge/documents/${documentId}/download`, {
       responseType: 'blob',
     });
     return response.data;
@@ -131,31 +160,31 @@ export const knowledgeService = {
 
   // 搜索文档
   async searchDocuments(request: SearchDocumentRequest): Promise<DocumentListResponse> {
-    const response = await api.post('/knowledge/documents/search', request);
+    const response = await knowledgeApi.post('/knowledge/documents/search', request);
     return response.data;
   },
 
   // 获取文档内容预览
   async getDocumentPreview(documentId: string): Promise<string> {
-    const response = await api.get(`/knowledge/documents/${documentId}/preview`);
+    const response = await knowledgeApi.get(`/knowledge/documents/${documentId}/preview`);
     return response.data.content;
   },
 
   // 获取可用的分类列表
   async getCategories(): Promise<string[]> {
-    const response = await api.get('/knowledge/categories');
+    const response = await knowledgeApi.get('/knowledge/categories');
     return response.data.categories;
   },
 
   // 获取可用的标签列表
   async getTags(): Promise<string[]> {
-    const response = await api.get('/knowledge/tags');
+    const response = await knowledgeApi.get('/knowledge/tags');
     return response.data.tags;
   },
 
   // 批量删除文档
   async batchDeleteDocuments(documentIds: string[]): Promise<void> {
-    await api.post('/knowledge/documents/batch-delete', {
+    await knowledgeApi.post('/knowledge/documents/batch-delete', {
       document_ids: documentIds
     });
   },
@@ -167,7 +196,13 @@ export const knowledgeService = {
     message?: string;
     error_message?: string;
   }> {
-    const response = await api.get(`/knowledge/upload-status/${taskId}`);
+    const response = await knowledgeApi.get(`/knowledge/upload-status/${taskId}`);
+    return response.data;
+  },
+
+  // 获取知识库统计信息
+  async getKnowledgeStats(): Promise<any> {
+    const response = await knowledgeApi.get('/knowledge/stats');
     return response.data;
   }
 };

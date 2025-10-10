@@ -55,6 +55,7 @@ interface UploadStatus {
   progress: number;
   status: 'uploading' | 'processing' | 'completed' | 'failed';
   error_message?: string;
+  document_id?: string; // 添加文档ID字段
 }
 
 const KnowledgeManagement: React.FC = () => {
@@ -80,11 +81,98 @@ const KnowledgeManagement: React.FC = () => {
     loadDocuments();
   }, [currentPage, pageSize, selectedCategory, selectedTags, searchText]);
 
-  // 加载文档列表（使用模拟数据）
+  // AI处理状态轮询函数
+  const startStatusPolling = async (documentId: string, fileName: string) => {
+    console.log(`🔄 开始轮询文档 ${documentId} 的处理状态`);
+    
+    const pollInterval = setInterval(async () => {
+      try {
+        const response = await knowledgeService.getDocument(documentId);
+        // 根据增强版API响应结构解析数据
+        const documentData = (response as any).data ? (response as any).data : response;
+        const status = documentData.status;
+        
+        console.log(`🔍 文档 ${documentId} 当前状态: ${status}`);
+        
+        // 更新上传状态
+        setUploadStatuses(prev => 
+          prev.map(item => 
+            item.document_id === documentId 
+              ? { ...item, status: status }
+              : item
+          )
+        );
+        
+        // 如果处理完成或失败，停止轮询
+        if (status === 'completed') {
+          clearInterval(pollInterval);
+          message.success(`🎉 ${fileName} AI分析完成！`);
+          
+          // 从上传状态中移除
+          setTimeout(() => {
+            setUploadStatuses(prev => prev.filter(item => item.document_id !== documentId));
+            // 刷新文档列表
+            loadDocuments();
+          }, 2000);
+          
+        } else if (status === 'failed') {
+          clearInterval(pollInterval);
+          message.error(`❌ ${fileName} AI处理失败`);
+          
+          // 从上传状态中移除
+          setTimeout(() => {
+            setUploadStatuses(prev => prev.filter(item => item.document_id !== documentId));
+          }, 5000);
+        }
+        
+      } catch (error) {
+        console.error(`ℹ️ 轮询文档状态失败:`, error);
+        // 继续轮询，不停止
+      }
+    }, 3000); // 每3秒轮询一次
+    
+    // 30秒后停止轮询（防止无限轮询）
+    setTimeout(() => {
+      clearInterval(pollInterval);
+      console.log(`⏰ 文档 ${documentId} 轮询超时，停止轮询`);
+    }, 30000);
+  };
+
+  // 加载文档列表（使用真实API）
   const loadDocuments = async () => {
     setLoading(true);
     try {
-      // 模拟API调用，实际项目中替换为真实API
+      console.log('🔄 加载知识库文档列表...');
+      
+      // 使用真实的知识库API
+      const response = await knowledgeService.getDocuments(
+        currentPage,
+        pageSize,
+        selectedCategory,
+        selectedTags
+      );
+      
+      console.log('✅ 获取到文档列表:', response);
+      
+      const documentList = (response as any).data?.documents || response.documents || [];
+      
+      // 应用搜索过滤
+      const filteredDocs = documentList.filter((doc: KnowledgeDocument) => {
+        const matchesSearch = !searchText || 
+          doc.title.toLowerCase().includes(searchText.toLowerCase()) ||
+          doc.file_name.toLowerCase().includes(searchText.toLowerCase());
+        return matchesSearch;
+      });
+      
+      setDocuments(filteredDocs);
+      setTotalCount((response as any).data?.total || (response as any).total || filteredDocs.length);
+      
+    } catch (error) {
+      console.error('❌ 加载文档列表失败:', error);
+      
+      // 如果真实API失败，使用模拟API作为备选
+      console.log('⚠️ 使用模拟API作为备选...');
+      
       const mockDocuments: KnowledgeDocument[] = [
         {
           id: 'doc_123456',
@@ -110,7 +198,6 @@ const KnowledgeManagement: React.FC = () => {
         }
       ];
       
-      // 应用过滤条件
       const filteredDocs = mockDocuments.filter(doc => {
         const matchesSearch = !searchText || 
           doc.title.toLowerCase().includes(searchText.toLowerCase()) ||
@@ -123,9 +210,8 @@ const KnowledgeManagement: React.FC = () => {
       
       setDocuments(filteredDocs);
       setTotalCount(filteredDocs.length);
-    } catch (error) {
-      console.error('加载文档列表失败:', error);
-      message.error('加载文档列表失败');
+      
+      message.warning('知识库服务连接失败，正在使用模拟数据');
     } finally {
       setLoading(false);
     }
@@ -135,18 +221,46 @@ const KnowledgeManagement: React.FC = () => {
   const uploadProps: UploadProps = {
     name: 'file',
     multiple: true,
-    action: '/api/v1/knowledge/documents/upload',
-    headers: {
-      Authorization: `Bearer ${localStorage.getItem('access_token')}`
+    customRequest: async (options) => {
+      const { file, onSuccess, onError, onProgress } = options;
+      
+      try {
+        const fileObj = file as File;
+        const fileName = fileObj.name || '未知文件';
+        console.log('📤 开始上传文件:', fileName);
+        
+        // 使用知识库服务上传
+        const result = await knowledgeService.uploadDocument(
+          file as File,
+          'interfaces', // 默认分类
+          ['api', 'documentation'], // 默认标签
+          fileName // 使用文件名作为标题
+        );
+        
+        console.log('✅ 文件上传成功:', result);
+        onSuccess?.(result, file);
+        
+      } catch (error: any) {
+        console.error('❌ 文件上传失败:', error);
+        onError?.(error);
+      }
     },
     beforeUpload: (file) => {
-      const isValidType = file.type === 'text/markdown' || 
+      // 优先使用文件扩展名判断，避免依赖MIME类型
+      const fileName = file.name.toLowerCase();
+      const isValidType = fileName.endsWith('.md') ||
+                         fileName.endsWith('.markdown') ||
+                         fileName.endsWith('.docx') ||
+                         fileName.endsWith('.xlsx') ||
+                         fileName.endsWith('.txt') ||
+                         // 备用MIME类型检查
+                         file.type === 'text/markdown' || 
                          file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
                          file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
                          file.type === 'text/plain';
       
       if (!isValidType) {
-        message.error('只支持 Markdown、Word、Excel 和文本文件！');
+        message.error('只支持 Markdown (.md, .markdown)、Word (.docx)、Excel (.xlsx) 和文本文件 (.txt)！');
         return false;
       }
 
@@ -181,14 +295,23 @@ const KnowledgeManagement: React.FC = () => {
         });
       } else if (status === 'done') {
         if (response?.success) {
-          message.success(`${info.file.name} 上传成功`);
-          setUploadStatuses(prev => 
-            prev.map(item => 
-              item.file_name === info.file.name 
-                ? { ...item, status: 'processing', progress: 100 }
-                : item
-            )
-          );
+          message.success(`${info.file.name} 上传成功，正在AI处理中...`);
+          
+          // 启动状态轮询
+          const documentId = response.data?.document_id;
+          if (documentId) {
+            setUploadStatuses(prev => 
+              prev.map(item => 
+                item.file_name === info.file.name 
+                  ? { ...item, status: 'processing', progress: 100, document_id: documentId }
+                  : item
+              )
+            );
+            
+            // 开始轮询文档处理状态
+            startStatusPolling(documentId, info.file.name);
+          }
+          
           // 刷新文档列表
           loadDocuments();
         } else {
@@ -376,10 +499,12 @@ const KnowledgeManagement: React.FC = () => {
   const handleDelete = async (documentId: string) => {
     try {
       // 调用删除API
+      await knowledgeService.deleteDocument(documentId);
       message.success('文档删除成功');
       loadDocuments();
     } catch (error) {
-      message.error('删除文档失败');
+      console.error('删除文档失败:', error);
+      message.error('删除文档失败，请稍后重试');
     }
   };
 
@@ -546,7 +671,7 @@ const KnowledgeManagement: React.FC = () => {
             </p>
             <p className="ant-upload-text">点击或拖拽文件到此区域上传</p>
             <p className="ant-upload-hint">
-              支持 Markdown (.md)、Word (.docx)、Excel (.xlsx) 和文本文件 (.txt)
+              支持 Markdown (.md, .markdown)、Word (.docx)、Excel (.xlsx) 和文本文件 (.txt)
               <br />
               单个文件大小不超过 10MB
             </p>

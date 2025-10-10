@@ -48,157 +48,234 @@
 
 ### 排查步骤
 
-#### 第一步：物理连接检查
+#### 第一步：设备和端口状态检查
 
-**操作描述**：验证物理网络连接状态
-**执行方式**：人工检查 + 自动检测
-**预期结果**：确认物理连接正常
+**操作描述**：验证网络设备和端口连接状态
+**执行方式**：自动执行
+**预期结果**：确认设备在线且端口状态正常
 
 **具体操作**：
-1. 检查网线连接是否松动
-   - 确认网线两端插头是否牢固
-   - 检查网线是否有明显的物理损坏
-   - 确认使用正确的网线类型（直通线/交叉线）
+1. 获取设备列表和状态
+   - API调用：`GET /devices?device_type=switch&status=offline`
+   - 检查是否有离线的交换机设备
+   - 记录离线设备信息
 
-2. 观察网卡和交换机端口指示灯状态
-   - 网卡指示灯：绿灯常亮表示连接正常，黄灯闪烁表示有数据传输
-   - 交换机端口指示灯：绿灯表示端口激活，黄灯闪烁表示数据传输
+2. 检查设备详细状态
+   - API调用：`GET /devices/{device_id}/status`
+   - 获取CPU使用率、内存使用率、温度等关键指标
+   - 检查设备健康评分和告警信息
 
-3. 使用网络检测工具验证链路状态
-   - 使用网线测试仪检测网线通断
-   - 检查网线的线序是否正确
+3. 获取端口状态信息
+   - API调用：`GET /devices/{device_id}/ports?status=down`
+   - 筛选出处于down状态的端口
+   - 检查端口错误统计信息
 
-**接口调用**：
-- 接口名：检查端口状态
-- 调用目的：获取交换机端口连接状态
-- 预期返回：端口up/down状态，流量统计
+**接口调用示例**：
+```json
+// 获取问题设备端口
+GET /devices/SW-001/ports?status=down
+{
+  "data": {
+    "ports": [
+      {
+        "port_id": "Gi0/15",
+        "status": "down",
+        "admin_status": "up",
+        "statistics": {
+          "errors_in": 150,
+          "errors_out": 25
+        }
+      }
+    ]
+  }
+}
+```
 
 **故障处理**：
-- 如发现网线问题，更换网线
-- 如发现端口故障，更换交换机端口
-- 如发现设备故障，检修或更换网络设备
+- 如发现端口down且有错误统计增长，执行端口重启
+- API调用：`PUT /devices/{device_id}/ports/{port_id}/config`
+- 如设备离线，需要人工检查设备电源和物理连接
 
-#### 第二步：基础网络测试
+#### 第二步：网络连通性测试
 
-**操作描述**：执行基础网络连通性测试
+**操作描述**：执行标准化的网络连通性测试
 **执行方式**：自动执行
-**预期结果**：确定网络连通性状况
+**预期结果**：确定网络连通性状况和问题范围
 
 **具体操作**：
-1. ping本机环回地址(127.0.0.1)
-   - 验证TCP/IP协议栈是否正常工作
-   - 命令：`ping 127.0.0.1`
+1. 批量ping测试关键节点
+   - API调用：`POST /connectivity/ping`
+   - 测试网关、DNS服务器、关键服务器的连通性
+   - 分析丢包率和延迟时间
 
-2. ping本机IP地址
-   - 验证网卡驱动和IP配置是否正常
-   - 命令：`ping [本机IP地址]`
+2. 路由跟踪测试
+   - API调用：`POST /connectivity/traceroute`
+   - 当ping测试失败时，跟踪数据包路径
+   - 定位网络中断点
 
-3. ping网关地址
-   - 验证到网关的连通性
-   - 命令：`ping [网关IP地址]`
+3. 端口扫描测试
+   - API调用：`POST /connectivity/port-scan`
+   - 测试关键服务端口的可达性
+   - 验证防火墙和服务状态
 
-4. ping其他内网设备
-   - 验证局域网内设备间的连通性
-   - 命令：`ping [目标设备IP地址]`
+**接口调用示例**：
+```json
+// ping连通性测试
+POST /connectivity/ping
+{
+  "target": "192.168.1.100",
+  "count": 10,
+  "timeout": 5
+}
 
-**接口调用**：
-- 接口名：网络连通性测试
-- 调用目的：批量ping测试网络连通性
-- 预期返回：ping结果统计，丢包率，延迟时间
+// 响应示例
+{
+  "code": 200,
+  "data": {
+    "packets_sent": 10,
+    "packets_received": 8,
+    "packet_loss": "20%",
+    "avg_rtt": 5.6,
+    "status": "partial_success"
+  }
+}
+```
 
 **结果分析**：
-- 如果127.0.0.1不通：TCP/IP协议栈问题
-- 如果本机IP不通：网卡或驱动问题
-- 如果网关不通：网络配置或物理连接问题
-- 如果其他设备不通：可能是防火墙或路由问题
+- 丢包率 > 10%：可能存在网络拥塞或设备故障
+- 延迟 > 100ms：可能存在路由问题或网络拥塞
+- 完全不通：检查物理连接和IP配置
 
-#### 第三步：IP配置检查
+#### 第三步：IP地址和子网配置检查
 
-**操作描述**：检查和验证IP配置信息
+**操作描述**：检查和验证IP地址分配和子网配置
 **执行方式**：自动执行
-**预期结果**：IP配置信息正确且无冲突
+**预期结果**：IP配置正确且无冲突
 
 **具体操作**：
-1. 检查本机IP配置
-   - Windows：`ipconfig /all`
-   - Linux：`ifconfig` 或 `ip addr show`
+1. 检查子网配置和使用情况
+   - API调用：`GET /ip-management/subnets`
+   - 获取VLAN配置、DHCP范围、网关信息
+   - 分析IP地址池使用率
 
-2. 验证子网掩码和网关配置
-   - 确认子网掩码与网络规划一致
-   - 确认网关地址可达
+2. 查询具体IP地址状态
+   - API调用：`GET /ip-management/ip-address/{ip_address}`
+   - 检查IP地址分配状态和设备绑定信息
+   - 验证MAC地址映射关系
 
-3. 检查DNS服务器配置
-   - 验证DNS服务器地址是否正确
-   - 测试DNS解析功能：`nslookup baidu.com`
+3. 检测IP地址冲突
+   - 通过设备MAC地址和IP地址映射关系分析
+   - 识别重复分配的IP地址
+   - 记录冲突设备信息
 
-4. 扫描网络中的IP冲突
-   - 使用arp命令检查MAC地址映射
-   - 使用网络扫描工具检测重复IP
+**接口调用示例**：
+```json
+// 查询IP地址详情
+GET /ip-management/ip-address/192.168.1.100
+{
+  "code": 200,
+  "data": {
+    "ip_address": "192.168.1.100",
+    "status": "assigned",
+    "assignment_type": "static",
+    "device_info": {
+      "hostname": "server-01",
+      "mac_address": "00:1a:2b:3c:4d:5e",
+      "last_seen": "2024-01-15T14:30:00Z"
+    }
+  }
+}
+```
 
-**接口调用**：
-- 接口名：获取网络配置信息
-- 调用目的：获取设备IP配置详情
-- 预期返回：IP地址，子网掩码，网关，DNS配置
+**常见问题处理**：
+- IP冲突：释放冲突IP，重新分配新地址
+- DHCP池耗尽：扩展DHCP范围或清理未使用的地址
+- 网关不可达：检查网关设备状态
 
-**常见问题**：
-- IP地址冲突：同一网段内有重复IP
-- 子网掩码错误：导致无法访问其他子网
-- 网关错误：导致无法访问外网
-- DNS配置错误：域名解析失败
+#### 第四步：SNMP设备监控数据采集
 
-#### 第四步：交换机状态检查
-
-**操作描述**：检查交换机运行状态和配置
+**操作描述**：通过SNMP获取详细的设备运行状态
 **执行方式**：自动执行
-**预期结果**：交换机运行正常，配置正确
+**预期结果**：获取设备性能指标和接口统计信息
 
 **具体操作**：
-1. 检查交换机端口状态
-   - 查看端口是否启用
-   - 检查端口速度和双工设置
-   - 查看端口流量统计
+1. 批量SNMP查询设备状态
+   - API调用：`POST /snmp/bulk-query`
+   - 查询设备CPU、内存、接口状态等关键OID
+   - 收集设备运行时间和系统信息
 
-2. 检查VLAN配置
-   - 确认端口VLAN分配
-   - 检查VLAN间路由配置
+2. 接口流量和错误统计
+   - API调用：`GET /snmp/{device_ip}/walk`
+   - 获取所有接口的流量统计信息
+   - 分析接口错误率和利用率
 
-3. 检查MAC地址表
-   - 查看MAC地址学习情况
-   - 检查是否有异常MAC地址
+3. 设备性能基线对比
+   - 对比当前性能指标与历史基线
+   - 识别异常的性能变化
+   - 生成性能分析报告
 
-4. 检查交换机性能
-   - CPU使用率
-   - 内存使用情况
-   - 端口利用率
+**接口调用示例**：
+```json
+// 批量SNMP查询
+POST /snmp/bulk-query
+{
+  "devices": ["192.168.1.10", "192.168.1.11"],
+  "oids": [
+    "1.3.6.1.2.1.1.3.0",     // 系统运行时间
+    "1.3.6.1.2.1.25.1.5.0",  // CPU使用率
+    "1.3.6.1.2.1.25.2.2.0"   // 内存使用率
+  ],
+  "community": "public",
+  "timeout": 5
+}
+```
 
-**接口调用**：
-- 接口名：获取交换机详细状态
-- 调用目的：获取交换机运行状态和配置信息
-- 预期返回：端口状态、VLAN配置、性能指标
+#### 第五步：自动化故障处置
 
-#### 第五步：高级诊断
-
-**操作描述**：执行高级网络诊断
-**执行方式**：人工操作 + 工具辅助
-**预期结果**：定位复杂网络问题
+**操作描述**：根据诊断结果执行自动化处置操作
+**执行方式**：自动执行 + 人工确认
+**预期结果**：故障得到处置或升级到人工处理
 
 **具体操作**：
-1. 路由跟踪测试
-   - Windows：`tracert [目标IP]`
-   - Linux：`traceroute [目标IP]`
-   - 分析数据包经过的路径
+1. 端口重启处置
+   ```json
+   // 禁用端口
+   PUT /devices/{device_id}/ports/{port_id}/config
+   {
+     "admin_status": "down"
+   }
+   
+   // 等待5秒后启用端口
+   PUT /devices/{device_id}/ports/{port_id}/config
+   {
+     "admin_status": "up"
+   }
+   ```
 
-2. 端口连通性测试
-   - 使用telnet测试特定端口
-   - `telnet [IP地址] [端口号]`
+2. IP地址冲突处置
+   ```json
+   // 释放冲突IP
+   DELETE /ip-management/ip-address/{ip_address}
+   
+   // 分配新IP
+   POST /ip-management/ip-address/assign
+   {
+     "ip_address": "192.168.1.151",
+     "mac_address": "00:1a:2b:3c:4d:5f",
+     "hostname": "device-name"
+   }
+   ```
 
-3. 网络抓包分析
-   - 使用Wireshark抓取网络数据包
-   - 分析协议和数据流
-
-4. 性能测试
-   - 使用iperf测试网络带宽
-   - 测试网络延迟和抖动
+3. 批量配置更新
+   ```json
+   // 批量更新端口配置
+   PUT /devices/{device_id}/ports/{port_id}/config
+   {
+     "speed": "auto",
+     "duplex": "auto",
+     "description": "Auto-configured by system"
+   }
+   ```
 
 ### 处置步骤
 
@@ -207,57 +284,197 @@
 **问题特征**：多个设备使用相同IP地址
 **处置方案**：
 1. 识别冲突设备
-   - 使用`arp -a`查看ARP表
-   - 记录冲突的MAC地址
+   - API调用：`GET /ip-management/ip-address/{ip_address}`
+   - 查看该IP的设备绑定信息和MAC地址
+   - 记录冲突的设备信息
 
 2. 释放冲突的IP地址
-   - 断开其中一台设备的网络连接
-   - 清空ARP缓存：`arp -d [IP地址]`
+   - API调用：`DELETE /ip-management/ip-address/{ip_address}`
+   - 强制释放当前IP地址分配
+   - 清空ARP缓存
 
 3. 重新分配IP地址
-   - 配置静态IP地址时避免冲突
-   - 或者启用DHCP自动分配
+   - API调用：`POST /ip-management/ip-address/assign`
+   - 为设备分配新的可用IP地址
+   - 更新设备网络配置
 
 4. 配置DHCP保留地址
-   - 为特定设备配置固定IP
+   - 为重要设备配置固定IP地址
    - 避免DHCP分配冲突地址
 
-**自动处置接口**：
-- 接口名：IP地址管理
-- 调用目的：释放和重新分配IP地址
-- 操作类型：post
+**自动处置接口示例**：
+```json
+// 1. 查询冲突IP信息
+GET /ip-management/ip-address/192.168.1.100
+{
+  "data": {
+    "ip_address": "192.168.1.100",
+    "status": "conflict",
+    "device_info": {
+      "hostname": "server-01",
+      "mac_address": "00:1a:2b:3c:4d:5e"
+    }
+  }
+}
+
+// 2. 释放冲突IP
+DELETE /ip-management/ip-address/192.168.1.100
+
+// 3. 分配新IP
+POST /ip-management/ip-address/assign
+{
+  "ip_address": "192.168.1.101",
+  "mac_address": "00:1a:2b:3c:4d:5e",
+  "hostname": "server-01",
+  "assignment_type": "static"
+}
+```
 
 #### 交换机端口故障处置
 
 **问题特征**：端口状态异常或无法通信
 **处置方案**：
 1. 端口重启
-   - 禁用端口：`interface shutdown`
-   - 启用端口：`no shutdown`
+   - API调用：`PUT /devices/{device_id}/ports/{port_id}/config`
+   - 先禁用端口（admin_status: "down"）
+   - 等待10秒后再启用端口（admin_status: "up"）
 
 2. 重置端口配置
    - 恢复端口默认配置
-   - 重新配置端口参数
+   - 重新配置端口参数（速度、双工、VLAN）
 
 3. 更换故障端口
+   - 获取可用端口列表
    - 将设备连接到其他正常端口
    - 标记故障端口待修
+
+**自动处置接口示例**：
+```json
+// 1. 禁用故障端口
+PUT /devices/SW-001/ports/Gi0/15/config
+{
+  "admin_status": "down",
+  "description": "Port disabled for troubleshooting"
+}
+
+// 2. 等待10秒后启用端口
+PUT /devices/SW-001/ports/Gi0/15/config
+{
+  "admin_status": "up",
+  "speed": "auto",
+  "duplex": "auto",
+  "description": "Port restarted automatically"
+}
+
+// 3. 检查端口恢复状态
+GET /devices/SW-001/ports/Gi0/15
+```
 
 #### 网络性能问题处置
 
 **问题特征**：网络速度慢或延迟高
 **处置方案**：
 1. 调整端口速度和双工模式
+   - API调用：`PUT /devices/{device_id}/ports/{port_id}/config`
    - 设置为自协商或固定速度
    - 确保两端设置一致
 
 2. 优化交换机配置
-   - 启用流控制
+   - 启用流控制（flow control）
    - 调整缓冲区大小
+   - 优化队列管理策略
 
 3. 检查网络拥塞
-   - 分析流量模式
-   - 实施QoS策略
+   - 使用SNMP监控端口利用率
+   - 分析流量模式和高峰时段
+   - 实施QoS策略和流量整形
+
+**自动处置接口示例**：
+```json
+// 1. 获取端口性能统计
+GET /devices/SW-001/ports/Gi0/10
+{
+  "data": {
+    "statistics": {
+      "utilization": 85.6,
+      "errors_in": 234,
+      "collisions": 12
+    }
+  }
+}
+
+// 2. 优化端口配置
+PUT /devices/SW-001/ports/Gi0/10/config
+{
+  "speed": "1000",
+  "duplex": "full",
+  "flow_control": "on",
+  "description": "Optimized for high traffic"
+}
+
+// 3. 监控SNMP性能指标
+POST /snmp/bulk-query
+{
+  "devices": ["192.168.1.10"],
+  "oids": [
+    "1.3.6.1.2.1.2.2.1.10",  // 入站字节数
+    "1.3.6.1.2.1.2.2.1.16",  // 出站字节数
+    "1.3.6.1.2.1.2.2.1.14"   // 输入错误数
+  ]
+}
+```
+
+#### 批量自动化处置流程
+
+**场景描述**：大规模网络故障批量处理
+**处置方案**：
+1. 批量设备状态检查
+   ```json
+   GET /devices?status=offline
+   // 获取所有离线设备列表
+   ```
+
+2. 批量端口检查和重启
+   ```json
+   // 获取问题端口
+   GET /devices/{device_id}/ports?status=down
+   
+   // 批量重启端口
+   PUT /devices/{device_id}/ports/{port_id}/config
+   {
+     "admin_status": "down"
+   }
+   // 等待后再启用
+   PUT /devices/{device_id}/ports/{port_id}/config
+   {
+     "admin_status": "up"
+   }
+   ```
+
+3. 批量IP地址管理
+   ```json
+   // 检查子网使用情况
+   GET /ip-management/subnets
+   
+   // 批量释放未使用IP
+   DELETE /ip-management/ip-address/{ip_address}
+   
+   // 批量重新分配
+   POST /ip-management/ip-address/assign
+   ```
+
+4. 批量SNMP监控数据收集
+   ```json
+   POST /snmp/bulk-query
+   {
+     "devices": ["192.168.1.10", "192.168.1.11", "192.168.1.12"],
+     "oids": [
+       "1.3.6.1.2.1.1.3.0",   // 系统运行时间
+       "1.3.6.1.2.1.25.1.5.0", // CPU使用率  
+       "1.3.6.1.2.1.25.2.2.0"  // 内存使用率
+     ]
+   }
+   ```
 
 ### 预期结果
 
@@ -366,29 +583,198 @@
 
 **问题描述**：办公室内多台电脑出现间歇性网络断线，影响正常办公。
 
-**排查过程**：
-1. 物理检查发现网线连接正常
-2. ping测试发现间歇性丢包
-3. 检查交换机发现端口错误统计增长
-4. 更换交换机端口后问题解决
+**自动化排查过程**：
+1. 设备状态检查
+   ```json
+   GET /devices?device_type=switch&status=all
+   // 检查交换机状态，发现SW-001健康评分下降
+   ```
 
-**根本原因**：交换机端口硬件故障
-**解决方案**：更换故障端口，计划更换老化交换机
-**预防措施**：建立设备监控，定期检查端口状态
+2. 端口状态分析
+   ```json
+   GET /devices/SW-001/ports?status=all
+   // 发现多个端口errors_in统计增长
+   {
+     "data": {
+       "ports": [
+         {
+           "port_id": "Gi0/15",
+           "status": "up",
+           "statistics": {
+             "errors_in": 1500,
+             "errors_out": 25
+           }
+         }
+       ]
+     }
+   }
+   ```
+
+3. 连通性测试
+   ```json
+   POST /connectivity/ping
+   {
+     "target": "192.168.1.100",
+     "count": 20
+   }
+   // 结果显示间歇性丢包，packet_loss: "15%"
+   ```
+
+4. 自动处置操作
+   ```json
+   // 重启问题端口
+   PUT /devices/SW-001/ports/Gi0/15/config
+   {
+     "admin_status": "down"
+   }
+   // 等待10秒
+   PUT /devices/SW-001/ports/Gi0/15/config
+   {
+     "admin_status": "up",
+     "description": "Port restarted due to high error rate"
+   }
+   ```
+
+**根本原因**：交换机端口硬件故障导致错误率高
+**解决方案**：自动重启故障端口，计划更换老化交换机
+**预防措施**：建立设备监控，定期检查端口错误统计
 
 #### 案例二：IP地址冲突导致网络异常
 
 **问题描述**：部分设备无法正常访问网络，出现间歇性连接问题。
 
-**排查过程**：
-1. ping测试发现IP地址冲突
-2. 使用arp命令发现相同IP对应不同MAC地址
-3. 定位到两台设备配置了相同的静态IP
-4. 重新配置IP地址解决问题
+**自动化排查过程**：
+1. IP地址冲突检测
+   ```json
+   GET /ip-management/ip-address/192.168.1.50
+   {
+     "data": {
+       "ip_address": "192.168.1.50",
+       "status": "conflict",
+       "device_info": {
+         "hostname": "server-01",
+         "mac_address": "00:1a:2b:3c:4d:5e"
+       },
+       "conflict_devices": [
+         {
+           "hostname": "workstation-15",
+           "mac_address": "00:1a:2b:3c:4d:5f"
+         }
+       ]
+     }
+   }
+   ```
 
-**根本原因**：IP地址管理不规范
-**解决方案**：统一IP地址管理，启用DHCP
-**预防措施**：建立IP地址分配记录，配置DHCP保留地址
+2. 子网使用情况分析
+   ```json
+   GET /ip-management/subnets
+   {
+     "data": {
+       "subnets": [
+         {
+           "network": "192.168.1.0/24",
+           "usage": {
+             "total_ips": 254,
+             "used_ips": 200,
+             "available_ips": 54,
+             "utilization": 78.7
+           }
+         }
+       ]
+     }
+   }
+   ```
+
+3. 自动化冲突处理
+   ```json
+   // 释放冲突IP
+   DELETE /ip-management/ip-address/192.168.1.50
+   
+   // 为设备分配新IP
+   POST /ip-management/ip-address/assign
+   {
+     "ip_address": "192.168.1.201",
+     "mac_address": "00:1a:2b:3c:4d:5f",
+     "hostname": "workstation-15",
+     "assignment_type": "static"
+   }
+   ```
+
+4. 验证修复效果
+   ```json
+   POST /connectivity/ping
+   {
+     "target": "192.168.1.201",
+     "count": 10
+   }
+   // 结果：packet_loss: "0%", avg_rtt: 1.2
+   ```
+
+**根本原因**：IP地址管理不规范，手工配置造成冲突
+**解决方案**：自动检测并解决IP冲突，统一IP地址管理
+**预防措施**：建立IP地址分配记录，启用DHCP统一管理
+
+#### 案例三：大规模网络性能问题
+
+**问题描述**：企业网络在高峰时段出现明显卡顿，影响业务系统访问。
+
+**自动化排查过程**：
+1. 批量设备性能监控
+   ```json
+   POST /snmp/bulk-query
+   {
+     "devices": ["192.168.1.10", "192.168.1.11", "192.168.1.12"],
+     "oids": [
+       "1.3.6.1.2.1.25.1.5.0",  // CPU使用率
+       "1.3.6.1.2.1.25.2.2.0",  // 内存使用率
+       "1.3.6.1.2.1.2.2.1.10"   // 端口流量
+     ]
+   }
+   ```
+
+2. 端口性能分析
+   ```json
+   GET /devices/SW-001/ports
+   {
+     "data": {
+       "ports": [
+         {
+           "port_id": "Gi0/1",
+           "utilization": 95.8,
+           "statistics": {
+             "bytes_in": 950000000,
+             "bytes_out": 890000000
+           }
+         }
+       ]
+     }
+   }
+   ```
+
+3. 网络连通性测试
+   ```json
+   POST /connectivity/ping
+   {
+     "target": "192.168.1.100",
+     "count": 50
+   }
+   // 结果：avg_rtt: 45.6, std_dev: 12.3
+   ```
+
+4. 自动优化配置
+   ```json
+   // 启用QoS和流控制
+   PUT /devices/SW-001/ports/Gi0/1/config
+   {
+     "flow_control": "on",
+     "qos_policy": "business_priority",
+     "description": "Optimized for high traffic load"
+   }
+   ```
+
+**根本原因**：网络设备超载，缺乏流量管理策略
+**解决方案**：自动检测网络瓶颈，实施QoS和流量整形
+**预防措施**：建立7x24网络性能监控，设置阈值告警
 
 ### 参考资料
 
@@ -403,3 +789,10 @@
 - 版本1.0 (2024-01-20): 初始版本创建
 - 版本1.1 (2024-01-25): 增加案例研究和预防措施
 - 版本1.2 (2024-02-01): 完善故障处理流程和接口调用
+- **版本2.0 (2025-01-15): 重大更新 - 集成真实网管API接口**
+  - 根据实际网管系统API重新设计排查步骤
+  - 所有接口调用更换为真实可用的REST API
+  - 新增批量自动化处理流程
+  - 更新案例研究，包含完整的API调用示例
+  - 支持真正的自动化故障诊断和处置
+  - 集成SNMP监控、IP地址管理、设备状态等功能

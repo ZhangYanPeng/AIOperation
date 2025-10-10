@@ -252,31 +252,83 @@ class LLMService:
         problem_description: str,
         context: Optional[Dict[str, Any]] = None,
         model: Optional[str] = None
-    ) -> AsyncGenerator[str, None]:
-<<<<<<< HEAD
-        """流式诊断问题 - 逐步引导式"""
+        """流式诊断问题"""
         if not self.provider:
             raise RuntimeError("LLM提供者未初始化")
-        
-        # 检查是否是首次诊断还是基于反馈的后续步骤
-        is_initial_diagnosis = context is None or context.get('previous_steps') is None
-        
-        if is_initial_diagnosis:
-            # 首次诊断：只分析问题并给出下一步
-            system_prompt = """你是一个专业的运维工程师，擅长逐步诊断系统问题。
+            
+        system_prompt = """你是一个专业的运维工程师，擅长诊断和解决各种系统问题。
+请根据用户描述的问题，提供详细的分析和解决方案。
+你的回答应该包括：
+1. 问题分析
+2. 可能的原因
+3. 排查步骤
+4. 解决方案
+5. 预防措施
 
-重要：你需要采用逐步引导的方式，不要一次性给出完整的解决方案！
+请用中文回答，语言要专业且易懂。"""
+            
+            if context:
+                context_str = "\n".join([f"{k}: {v}" for k, v in context.items()])
+                prompt = f"系统上下文信息：\n{context_str}\n\n问题描述：{problem_description}"
+            else:
+                prompt = f"问题描述：{problem_description}"
+        else:
+            # 基于执行结果的后续诊断
+            system_prompt = """你是一个专业的运维工程师，正在进行逐步诊断。
 
-请根据用户描述的问题：
-1. 简要分析问题的可能原因
-2. 给出ONE个具体的下一步排查建议
-3. 明确说明这一步是否可以自动执行
+根据上一步的执行结果，请：
+1. 分析执行结果的含义
+2. 给出ONE个具体的下一步建议
+3. 说明该步骤是否可以自动执行
 
-格式要求：
-- 分析要简洁，重点突出最可能的原因
-- 下一步建议要具体明确，包含具体的命令或操作
-- 如果可以自动执行，请说明"建议自动执行"
-- 如果需要人工执行，请说明"建议人工执行"并给出详细步骤
+如果问题已经解决或定位，请明确说明"问题已解决"或"问题已定位"。
+
+请用中文回答，保持逐步引导的风格。"""
+            
+            if context is not None:
+                previous_steps = context.get('previous_steps', [])
+                last_result = context.get('last_execution_result', {})
+            else:
+                previous_steps = []
+                last_result = {}
+            
+            steps_history = "\n".join([
+                f"步骤{i+1}: {step['description']} -> 结果: {step.get('result', '未执行')}"
+                for i, step in enumerate(previous_steps)
+            ])
+            
+            prompt = f"""原始问题：{problem_description}
+
+已执行的步骤：
+{steps_history}
+
+最新执行结果：
+命令：{last_result.get('command', '')}
+输出：{last_result.get('output', '')}
+错误：{last_result.get('error', '无')}
+
+请基于以上信息给出下一步建议："""
+    ) -> AsyncGenerator[str, None]:
+        """流式诊断问题"""
+        if not self.provider:
+            raise RuntimeError("LLM提供者未初始化")
+            
+        system_prompt = """你是一个专业的运维工程师，擅长诊断和解决各种系统问题。
+请根据用户描述的问题，提供详细的分析和解决方案。
+你的回答应该包括：
+1. 问题分析
+2. 可能的原因
+3. 排查步骤
+4. 解决方案
+5. 预防措施
+
+请用中文回答，语言要专业且易懂。"""
+            
+        if context:
+            context_str = "\n".join([f"{k}: {v}" for k, v in context.items()])
+            prompt = f"系统上下文信息：\n{context_str}\n\n问题描述：{problem_description}"
+        else:
+            prompt = f"问题描述：{problem_description}"
 =======
         """流式诊断问题"""
         if not self.provider:
@@ -290,7 +342,6 @@ class LLMService:
 3. 排查步骤
 4. 解决方案
 5. 预防措施
->>>>>>> f940991654d19faf55063af75fb704a4278907c8
 
 请用中文回答，语言要专业且易懂。"""
             
