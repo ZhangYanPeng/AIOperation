@@ -186,18 +186,330 @@ MOCK_PORTS = [
     for i in range(1, 25)
 ]
 
+# 智能数据生成辅助函数
+def generate_smart_response(operation_type: str, params: dict) -> dict:
+    """基于操作类型和参数智能生成响应数据"""
+    
+    # DNS解析智能响应
+    if operation_type == "dns_resolve":
+        domain = params.get("domain", "example.com")
+        if "fail" in domain.lower():
+            return {"code": 500, "message": "DNS resolution failed", "data": None}
+        
+        # 生成基于域名的一致性IP
+        ip_suffix = hash(domain) % 200 + 50
+        primary_ip = f"93.184.216.{ip_suffix}"
+        
+        return {
+            "code": 200,
+            "message": "DNS resolution completed",
+            "data": {
+                "domain": domain,
+                "primary_ip": primary_ip,
+                "resolved_ips": [primary_ip, f"93.184.216.{ip_suffix + 1}"],
+                "response_time_ms": random.randint(20, 100)
+            }
+        }
+    
+    # 连通性测试智能响应
+    elif operation_type == "connectivity_test":
+        target = params.get("target", "192.168.1.1")
+        
+        # 特殊IP模拟不同网络状况
+        if target.endswith(".100"):
+            # 完全不通
+            status = "unreachable"
+            loss_rate = 1.0
+        elif target.endswith(".200"):
+            # 连通性差
+            status = "barely_reachable"
+            loss_rate = 0.8
+        elif "fail" in target:
+            status = "unreachable"
+            loss_rate = 1.0
+        else:
+            # 正常连通
+            status = "fully_reachable"
+            loss_rate = random.uniform(0.0, 0.05)
+        
+        return {
+            "code": 200,
+            "message": "Ping test completed",
+            "data": {
+                "target": target,
+                "connectivity_status": status,
+                "packet_loss_rate": loss_rate,
+                "avg_rtt": random.uniform(10, 50) if loss_rate < 0.5 else None
+            }
+        }
+    
+    # 设备状态智能响应
+    elif operation_type == "device_status":
+        device_id = params.get("device_id", "SW-001")
+        
+        if "fail" in device_id.lower():
+            health_score = random.randint(20, 50)
+            cpu_usage = random.uniform(80, 95)
+        else:
+            health_score = random.randint(70, 95)
+            cpu_usage = random.uniform(10, 60)
+        
+        return {
+            "code": 200,
+            "message": "Device status retrieved",
+            "data": {
+                "device_id": device_id,
+                "health_score": health_score,
+                "cpu_usage": cpu_usage,
+                "memory_usage": random.uniform(30, 80)
+            }
+        }
+    
+    return {"code": 200, "message": "success", "data": {}}
+
+
 @app.get("/")
 async def root():
     """根路径，返回API信息"""
     return {
-        "service": "模拟网管系统 v2.1",
+        "service": "模拟网管系统 v2.1 - 增强版",
         "version": "2.1.0",
         "status": "running",
         "timestamp": datetime.now().isoformat(),
-        "features": [
-            "级联自动执行",
-            "动态参数设置",
-            "AI智能建议"
+        "supported_apis": [
+            "/api/v1/dns/resolve - DNS解析服务",
+            "/api/v1/connectivity/ping - 连通性测试",
+            "/api/v1/connectivity/http-check - HTTP服务检查",
+            "/api/v1/connectivity/port-scan - 端口扫描",
+            "/api/v1/devices/{id}/status - 设备状态查询",
+            "/api/v1/devices/{id}/ports - 端口状态查询",
+            "/api/v1/ip-management/* - IP地址管理"
+        ]
+    }
+
+
+# 新增DNS解析接口
+@app.post("/api/v1/dns/resolve")
+async def dns_resolve(request: DNSResolveRequest):
+    """DNS域名解析服务"""
+    return generate_smart_response("dns_resolve", request.dict())
+
+
+# 新增连通性测试接口
+@app.post("/api/v1/connectivity/ping")
+async def connectivity_ping(request: PingRequest):
+    """网络连通性测试"""
+    return generate_smart_response("connectivity_test", request.dict())
+
+
+# 新增HTTP服务检查接口
+@app.post("/api/v1/connectivity/http-check")
+async def http_check(request: HTTPCheckRequest):
+    """HTTP服务可用性检查"""
+    url = request.url
+    
+    # 模拟不同HTTP响应状况
+    if "error" in url.lower() or "fail" in url.lower():
+        return {
+            "code": 200,
+            "message": "HTTP check completed",
+            "data": {
+                "url": url,
+                "status_code": 500,
+                "availability_status": "unavailable",
+                "response_time_ms": random.randint(5000, 10000),
+                "error": "Internal Server Error"
+            }
+        }
+    elif "slow" in url.lower():
+        return {
+            "code": 200,
+            "message": "HTTP check completed",
+            "data": {
+                "url": url,
+                "status_code": 200,
+                "availability_status": "degraded",
+                "response_time_ms": random.randint(8000, 15000)
+            }
+        }
+    else:
+        return {
+            "code": 200,
+            "message": "HTTP check completed",
+            "data": {
+                "url": url,
+                "status_code": 200,
+                "availability_status": "available",
+                "response_time_ms": random.randint(200, 1000)
+            }
+        }
+
+
+# 新增端口扫描接口
+@app.post("/api/v1/connectivity/port-scan")
+async def port_scan(request: PortScanRequest):
+    """端口扫描服务"""
+    target = request.target
+    ports = request.ports if hasattr(request, 'ports') and request.ports else [80, 443, 22, 23, 21]
+    
+    # 模拟端口开放情况
+    open_ports = []
+    service_map = {80: "HTTP", 443: "HTTPS", 22: "SSH", 23: "Telnet", 21: "FTP"}
+    
+    for port in ports:
+        # 80%概率开放常用端口
+        if port in [80, 443, 22] and random.random() < 0.8:
+            open_ports.append({
+                "port": port,
+                "status": "open",
+                "service": service_map.get(port, "unknown")
+            })
+        elif random.random() < 0.3:
+            open_ports.append({
+                "port": port,
+                "status": "open",
+                "service": service_map.get(port, "unknown")
+            })
+    
+    return {
+        "code": 200,
+        "message": "Port scan completed",
+        "data": {
+            "target": target,
+            "open_port_list": [p["port"] for p in open_ports],
+            "service_summary": ", ".join([f"{p['service']}({p['port']})" for p in open_ports]),
+            "scan_time_ms": random.randint(500, 2000)
+        }
+    }
+
+
+# 新增设备状态查询接口
+@app.get("/api/v1/devices/{device_id}/status")
+async def get_device_status(device_id: str):
+    """获取设备状态信息"""
+    return generate_smart_response("device_status", {"device_id": device_id})
+
+
+# 新增设备端口状态查询接口
+@app.get("/api/v1/devices/{device_id}/ports")
+async def get_device_ports(device_id: str, status: str = Query("all", description="端口状态过滤")):
+    """获取设备端口状态"""
+    
+    # 生成端口数据
+    total_ports = random.randint(24, 48)
+    ports = []
+    problem_ports = []
+    
+    for i in range(1, total_ports + 1):
+        port_id = f"Gi0/{i}"
+        
+        # 模拟端口故障（15号端口特别容易出问题）
+        if i == 15 or ("fail" in device_id.lower() and random.random() < 0.3):
+            port_status = "down"
+            errors_in = random.randint(100, 1000)
+            problem_ports.append(port_id)
+        else:
+            port_status = "up"
+            errors_in = random.randint(0, 10)
+        
+        ports.append({
+            "port_id": port_id,
+            "port_name": f"GigabitEthernet0/{i}",
+            "status": port_status,
+            "admin_status": "up",
+            "statistics": {
+                "errors_in": errors_in,
+                "errors_out": random.randint(0, 5)
+            }
+        })
+    
+    # 根据状态过滤
+    if status != "all":
+        ports = [p for p in ports if p["status"] == status]
+    
+    return {
+        "code": 200,
+        "message": "Port status retrieved",
+        "data": {
+            "device_id": device_id,
+            "total_ports": total_ports,
+            "ports": ports,
+            "problem_ports_list": problem_ports,
+            "error_threshold_exceeded": len(problem_ports) > 0
+        }
+    }
+
+
+# 新增IP地址管理接口
+@app.get("/api/v1/ip-management/subnets")
+async def get_subnets():
+    """获取子网配置信息"""
+    return {
+        "code": 200,
+        "message": "Subnet information retrieved",
+        "data": {
+            "subnets": [
+                {
+                    "subnet_id": "192.168.1.0/24",
+                    "vlan_id": 100,
+                    "gateway": "192.168.1.1",
+                    "dhcp_range": "192.168.1.100-192.168.1.200",
+                    "utilization_level": random.choice(["low", "normal", "high"]),
+                    "total_ips": 254,
+                    "used_ips": random.randint(50, 200)
+                }
+            ]
+        }
+    }
+
+
+@app.get("/api/v1/ip-management/ip-address/{ip_address}")
+async def get_ip_address_info(ip_address: str):
+    """获取IP地址详细信息"""
+    return {
+        "code": 200,
+        "message": "IP address information retrieved",
+        "data": {
+            "ip_address": ip_address,
+            "status": random.choice(["available", "in_use", "reserved"]),
+            "mac_address": f"00:1a:2b:{random.randint(10,99):02x}:{random.randint(10,99):02x}:{random.randint(10,99):02x}",
+            "hostname": f"host-{ip_address.split('.')[-1]}",
+            "device_type": random.choice(["server", "workstation", "printer", "switch"]),
+            "assigned_at": (datetime.now() - timedelta(days=random.randint(1, 30))).isoformat()
+        }
+    }
+
+
+# 新增路由跟踪接口
+@app.post("/api/v1/connectivity/traceroute")
+async def traceroute(request: TracerouteRequest):
+    """路由跟踪服务"""
+    target = request.target
+    max_hops = min(request.max_hops, 30)
+    
+    # 生成路由跳数
+    hops = []
+    for i in range(1, random.randint(3, max_hops)):
+        hop_ip = f"192.168.{i}.1"
+        hops.append({
+            "hop": i,
+            "ip": hop_ip,
+            "hostname": f"router-{i}.local",
+            "rtt": [random.uniform(5, 50) for _ in range(3)]
+        })
+    
+    return {
+        "code": 200,
+        "message": "Traceroute completed",
+        "data": {
+            "target": target,
+            "hops": hops,
+            "total_hops": len(hops),
+            "destination_reached": random.choice([True, False])
+        }
+    },
+            "智能数据生成",
+            "故障场景模拟"
         ],
         "endpoints": [
             "/api/v1/dns/resolve",
