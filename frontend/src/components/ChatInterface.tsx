@@ -42,6 +42,13 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) 
   const [inputValue, setInputValue] = useState('');
   const [loading, setLoading] = useState(false);
   
+  // 存储待执行的自动执行信息
+  const pendingAutoExecution = useRef<{
+    nextStep: any;
+    messageId: string;
+    timestamp: number;
+  } | null>(null);
+  
   // 格式化旧的action_plan响应为显示内容
   const formatActionPlanContent = (event: any): string => {
     const analysis = event.analysis || '正在分析问题...';
@@ -77,32 +84,52 @@ ${firstStep.command}
   
   const formatNextStepContent = (event: any): string => {
     const analysis = event.analysis || '正在分析问题...';
-    const step = event.step || {};
+    const nextStep = event.next_step || {};
     
     let content = `🔍 问题分析：${analysis}\n\n`;
     
-    if (step.description) {
+    if (nextStep.description) {
       content += '🎯 下一步操作：\n';
-      content += `${step.description}\n\n`;
+      content += `${nextStep.description}\n\n`;
       
-      const actionType = step.action_type === 'auto_execution' ? '⚙️ 自动执行' : '📝 手动执行';
-      content += `${actionType}`;
-      
-      if (step.command) {
-        content += `
+      // 显示执行类型
+      if (nextStep.execution_type === 'auto') {
+        content += '⚙️ **自动执行**\n';
+        
+        // 如果有API调用，显示详情
+        if (nextStep.api_call) {
+          const apiCall = nextStep.api_call;
+          content += `\n📡 **API调用**: ${apiCall.method || 'POST'} ${apiCall.endpoint || ''}`;
+          
+          if (apiCall.payload && Object.keys(apiCall.payload).length > 0) {
+            content += `
+
+📋 **请求参数**:
+\`\`\`json
+${JSON.stringify(apiCall.payload, null, 2)}
+\`\`\``;
+          }
+          
+          content += '\n\n⏳ 系统将自动执行该API调用，请稍等...';
+        }
+      } else {
+        content += '📝 **手动执行**';
+        
+        if (nextStep.command) {
+          content += `
 
 💻 执行命令：
 \`\`\`
-${step.command}
-\`\`\`
-`;
+${nextStep.command}
+\`\`\``;
+        }
+        
+        content += '\n\n👉 **请按照上述步骤执行，然后输入执行结果或新问题**';
       }
       
-      if (step.tips) {
-        content += `\n💡 提示：${step.tips}\n`;
+      if (nextStep.tips) {
+        content += `\n\n💡 提示：${nextStep.tips}`;
       }
-      
-      content += '\n👉 **请按照上述步骤执行，然后输入执行结果或新问题**';
     }
     
     return content;
@@ -153,57 +180,90 @@ ${step.command}
     };
   };
 
-  // 自动执行处理函数
+  // 自动执行处理函数 - 修复以支持next_step事件
   const handleAutoExecution = async (responseContent: string, messageId: string) => {
-    console.log('🚀 检查是否需要自动执行:', responseContent);
+    console.log('🚀 检查是否需要自动执行:', responseContent.substring(0, 100) + '...');
     
     try {
-      // 提取JSON部分
-      const jsonStart = responseContent.indexOf('{');
-      const jsonEnd = responseContent.lastIndexOf('}') + 1;
+      // 延迟一下以确保消息状态已更新
+      setTimeout(async () => {
+        const currentMessage = messages.find(msg => msg.id === messageId);
+        if (currentMessage?.metadata?.next_step) {
+          const nextStepEvent = currentMessage.metadata.next_step;
+          console.log('📋 从消息元数据检测到next_step事件:', nextStepEvent);
+          
+          const nextStep = nextStepEvent.next_step;
+          if (nextStep && nextStep.execution_type === 'auto' && nextStep.api_call) {
+            console.log('🎆 检测到自动执行API调用:', nextStep.api_call);
+            await executeAutoApiCall(nextStep, messageId);
+            return;
+          }
+          
+          console.log('🔍 next_step不是自动执行类型或缺少api_call');
+          return;
+        }
+        
+        console.log('🔍 消息元数据中未找到next_step事件，尝试传统方式');
+        
+        // 备用逻辑：尝试从响应内容中提取JSON（兼容旧格式）
+        const jsonStart = responseContent.indexOf('{');
+        const jsonEnd = responseContent.lastIndexOf('}') + 1;
+        
+        if (jsonStart === -1 || jsonEnd <= jsonStart) {
+          console.log('🔍 未找到JSON格式，跳过自动执行');
+          return;
+        }
+        
+        const jsonStr = responseContent.substring(jsonStart, jsonEnd);
+        const diagnosis = JSON.parse(jsonStr);
+        
+        console.log('📊 解析诊断结果:', diagnosis);
+        
+        const nextStep = diagnosis.next_step;
+        if (!nextStep || nextStep.execution_type !== 'auto' || !nextStep.auto_command) {
+          console.log('🔍 不是自动执行类型，跳过');
+          return;
+        }
+        
+        console.log('🎆 检测到自动执行命令:', nextStep.auto_command);
+        await executeAutoCommand(nextStep.auto_command, messageId);
+        
+      }, 500); // 500ms延迟
       
-      if (jsonStart === -1 || jsonEnd <= jsonStart) {
-        console.log('🔍 未找到JSON格式，跳过自动执行');
-        return;
-      }
-      
-      const jsonStr = responseContent.substring(jsonStart, jsonEnd);
-      const diagnosis = JSON.parse(jsonStr);
-      
-      console.log('📊 解析诊断结果:', diagnosis);
-      
-      const nextStep = diagnosis.next_step;
-      if (!nextStep || nextStep.execution_type !== 'auto' || !nextStep.auto_command) {
-        console.log('🔍 不是自动执行类型，跳过');
-        return;
-      }
-      
-      console.log('🎆 检测到自动执行命令:', nextStep.auto_command);
-      
-      // 显示执行状态
-      const executionStatusMessage: Message = {
-        id: `execution-status-${Date.now()}`,
-        type: 'assistant',
-        content: `🚀 **正在自动执行**
+    } catch (error) {
+      console.error('❌ 自动执行检查失败:', error);
+    }
+  };
+  
+  // 执行自动API调用（新版本）
+  const executeAutoApiCall = async (nextStep: any, messageId: string) => {
+    const apiCall = nextStep.api_call;
+    
+    // 显示执行状态
+    const executionStatusMessage: Message = {
+      id: `execution-status-${Date.now()}`,
+      type: 'assistant',
+      content: `🚀 **正在自动执行**
 
 📍 **执行说明**: ${nextStep.description}
 
-📡 **API调用**: ${nextStep.auto_command.method} ${nextStep.auto_command.api_endpoint}
+📡 **API调用**: ${apiCall.method} ${apiCall.endpoint}
 
 📋 **参数**: 
 \`\`\`json
-${JSON.stringify(nextStep.auto_command.parameters, null, 2)}
+${JSON.stringify(apiCall.payload, null, 2)}
 \`\`\`
 
 ⏳ 正在执行中...`,
-        timestamp: Date.now(),
-        isStreaming: false
-      };
-      
-      setMessages(prev => [...prev, executionStatusMessage]);
-      
-      // 模拟自动执行
-      const executionResult = await executeAutoCommand(nextStep.auto_command);
+      timestamp: Date.now(),
+      isStreaming: false
+    };
+    
+    setMessages(prev => [...prev, executionStatusMessage]);
+    
+    try {
+      // 执行API调用
+      const executionResult = await callRealAPI(apiCall);
       
       // 显示执行结果
       const executionResultMessage: Message = {
@@ -216,7 +276,7 @@ ${JSON.stringify(nextStep.auto_command.parameters, null, 2)}
 ${JSON.stringify(executionResult, null, 2)}
 \`\`\`
 
-🎁 **结果分析**: ${executionResult.status === 'success' ? '执行成功' : '执行失败'}
+🎁 **结果分析**: ${executionResult.success ? '执行成功' : '执行失败'}
 
 👉 **下一步**: 正在基于执行结果生成后续建议...`,
         timestamp: Date.now(),
@@ -227,11 +287,11 @@ ${JSON.stringify(executionResult, null, 2)}
       
       // 自动反馈执行结果给AI进行后续分析
       setTimeout(() => {
-        handleAutoFeedback(executionResult, diagnosis);
+        handleAutoFeedback(executionResult, { next_step: nextStep });
       }, 1000);
       
     } catch (error) {
-      console.error('❌ 自动执行失败:', error);
+      console.error('❌ API调用执行失败:', error);
       
       const errorMessage: Message = {
         id: `execution-error-${Date.now()}`,
@@ -249,9 +309,52 @@ ${JSON.stringify(executionResult, null, 2)}
     }
   };
   
-  // 执行自动命令
-  const executeAutoCommand = async (autoCommand: any) => {
-    console.log('🚀 执行自动命令:', autoCommand);
+  // 调用真实API（替换模拟逻辑）
+  const callRealAPI = async (apiCall: any) => {
+    console.log('🚀 调用真实API:', apiCall);
+    
+    const { method, endpoint, payload } = apiCall;
+    
+    // 构造完整的URL - 如果endpoint是相对路径，则添加模拟网管系统的基础URL
+    const baseUrl = 'http://localhost:8080';
+    const fullUrl = endpoint.startsWith('http') ? endpoint : `${baseUrl}${endpoint.startsWith('/api/v1/') ? endpoint : '/api/v1' + endpoint}`;
+    
+    console.log('🌐 完整URL:', fullUrl);
+    
+    try {
+      const response = await fetch(fullUrl, {
+        method: method,
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: method !== 'GET' ? JSON.stringify(payload) : undefined,
+      });
+      
+      const result = await response.json();
+      
+      return {
+        success: response.ok,
+        status_code: response.status,
+        data: result,
+        timestamp: new Date().toISOString(),
+        api_endpoint: fullUrl,
+        method: method
+      };
+      
+    } catch (error) {
+      return {
+        success: false,
+        error: String(error),
+        timestamp: new Date().toISOString(),
+        api_endpoint: fullUrl,
+        method: method
+      };
+    }
+  };
+  
+  // 执行自动命令（旧版本兼容）
+  const executeAutoCommand = async (autoCommand: any, messageId: string) => {
+    console.log('🚀 执行自动命令（旧版本）:', autoCommand);
     
     // 模拟等待时间
     await new Promise(resolve => setTimeout(resolve, 2000));
@@ -896,14 +999,14 @@ ${JSON.stringify(executionResult, null, 2)}
 
           const chunk = new TextDecoder().decode(value);
           chunkBuffer += chunk;
-          console.log('📦 收到数据块 (字节数:', value.length, '):', chunk.substring(0, 100));
+          // 已删除无意义的数据块日志打印
           
           // 即时处理可能跨越多个chunk的完整行
           const lines = chunkBuffer.split('\n');
           chunkBuffer = lines.pop() || '';
 
           for (const line of lines) {
-            console.log('📝 处理行 (实时):', line);
+            // 已删除无意义的处理行日志打印
             if (line.startsWith('data: ')) {
               const data = line.slice(6);
               if (data === '[DONE]') {
@@ -914,11 +1017,14 @@ ${JSON.stringify(executionResult, null, 2)}
 
               try {
                 const event = JSON.parse(data);
-                console.log('📋 解析事件 (实时):', event);
+                // 只在重要事件时输出日志
+                if (event.type === 'complete' || event.type === 'error' || event.type === 'next_step') {
+                  console.log('📋 重要事件:', event.type, event);
+                }
                 
                 switch (event.type) {
                   case 'thinking':
-                    console.log('🤔 思考中 (实时):', event.message);
+                    // 已删除思考状态的详细日志
                     const thinkingText = `🤔 ${event.message || '正在思考...'}`;
                     
                     setStreamingContent(thinkingText);
@@ -933,22 +1039,25 @@ ${JSON.stringify(executionResult, null, 2)}
                     
                   case 'token':
                     tokenCount++;
-                    console.log(`🔢 收到第${tokenCount}个token (实时):`, event.token);
+                    // 只在token数量达到某些里程碑时打印
+                    if (tokenCount % 50 === 0 || tokenCount === 1) {
+                      console.log(`🔢 已接收${tokenCount}个token，累计内容长度:`, assistantContent.length + (event.token?.length || 0));
+                    }
                     
                     if (isThinking) {
-                      console.log('🔄 切换到token输出阶段 (实时)');
+                      console.log('🔄 切换到token输出阶段');
                       isThinking = false;
                       assistantContent = '';
                     }
                     
                     assistantContent += event.token || '';
-                    console.log('🔢 累计内容长度 (实时):', assistantContent.length);
+                    // 已删除累计内容长度的详细日志
                     
                     setStreamingContent(assistantContent);
                     setMessages(prev => {
                       const updated = prev.map(msg => {
                         if (msg.id === currentStreamingMessageId) {
-                          console.log('🔢 更新流式消息 (实时):', msg.id, '新内容长度:', assistantContent.length);
+                          // 已删除更新流式消息的详细日志
                           return { ...msg, content: assistantContent };
                         }
                         return msg;
@@ -958,7 +1067,7 @@ ${JSON.stringify(executionResult, null, 2)}
                     break;
                     
                   case 'action_plan':
-                    console.log('🎯 收到完整计划 (实时):', event);
+                    console.log('🎯 收到完整计划:', event.action_plan || event);
                     // 为兼容性，处理旧的action_plan格式
                     const actionPlanContent = formatActionPlanContent(event);
                     assistantContent = actionPlanContent;
@@ -978,13 +1087,20 @@ ${JSON.stringify(executionResult, null, 2)}
                     break;
 
                 case 'next_step':
-                    console.log('🎯 收到下一步建议 (实时):', event);
+                    console.log('🎯 收到下一步建议:', event.analysis, event.next_step?.description);
                     // 根据逐步引导式诊断架构，显示下一步具体操作
                     const nextStepContent = formatNextStepContent(event);
                     
                     // 更新消息内容为下一步建议
                     assistantContent = nextStepContent;
                     setStreamingContent(assistantContent);
+                    
+                    // 存储next_step事件信息以供后续自动执行使用
+                    const nextStepEvent = {
+                      ...event,
+                      _stored_at: Date.now() // 添加时间戳用于调试
+                    };
+                    
                     setMessages(prev => 
                       prev.map(msg => 
                         msg.id === currentStreamingMessageId
@@ -992,21 +1108,42 @@ ${JSON.stringify(executionResult, null, 2)}
                               ...msg, 
                               content: assistantContent,
                               metadata: { 
-                                next_step: event,
+                                next_step: nextStepEvent,  // 存储完整的next_step事件数据
                                 step_count: event.session_context?.step_count || 1
                               }
                             }
                           : msg
                       )
                     );
+                    
+                    // 检查是否需要自动执行
+                    if (event.next_step?.execution_type === 'auto' && event.next_step?.api_call) {
+                      console.log('📍 检测到自动执行API调用，将在complete事件后触发');
+                      // 存储自动执行信息以供后续使用
+                      pendingAutoExecution.current = {
+                        nextStep: event.next_step,
+                        messageId: currentStreamingMessageId,
+                        timestamp: Date.now()
+                      };
+                    }
                     break;
                     
                   case 'complete':
-                    console.log('✅ 流式完成 (实时)');
+                    console.log('✅ 模型输出完成，总token数:', tokenCount, '最终内容长度:', assistantContent.length);
                     streamCompleted = true;  // 设置完成标志
                     
-                    // 检查是否需要自动执行
-                    await handleAutoExecution(assistantContent, currentStreamingMessageId);
+                    // 检查是否有待执行的自动执行
+                    if (pendingAutoExecution.current) {
+                      console.log('🚀 发现待执行的自动执行，立即执行');
+                      const { nextStep, messageId } = pendingAutoExecution.current;
+                      // 清理待执行信息
+                      pendingAutoExecution.current = null;
+                      // 立即执行自动API调用
+                      setTimeout(() => executeAutoApiCall(nextStep, messageId), 100);
+                    } else {
+                      // 如果没有待执行的自动执行，尝试传统方式
+                      await handleAutoExecution(assistantContent, currentStreamingMessageId);
+                    }
                     
                     setMessages(prev => 
                       prev.map(msg => 
@@ -1023,7 +1160,7 @@ ${JSON.stringify(executionResult, null, 2)}
                     break;
                     
                   case 'error':
-                    console.error('❌ 收到错误 (实时):', event.message);
+                    console.error('❌ 收到错误:', event.message);
                     streamCompleted = true;  // 错误时也要结束流
                     message.error(event.message || '处理出错');
                     setMessages(prev => 
@@ -1038,19 +1175,19 @@ ${JSON.stringify(executionResult, null, 2)}
                   default:
                     // 处理没有type字段的原始token数据
                     if (event.content && typeof event.content === 'string') {
-                      console.log('🔤 收到原始token:', event.content);
+                      // 已删除原始token的详细日志
                       // 将其视为token流数据处理
                       assistantContent += event.content;
                       setStreamingContent(assistantContent);
                     } else {
-                      console.warn('⚠️ 未知事件类型 (实时):', event.type, event);
+                      console.warn('⚠️ 未知事件类型:', event.type, event);
                     }
                 }
               } catch (e) {
                 console.warn('⚠️ 解析流式数据失败 (实时):', e, '原始数据:', data);
               }
             } else if (line.trim()) {
-              console.log('🔍 非数据行 (实时):', line);
+              // 已删除非数据行的详细日志
             }
           }
         } catch (readError) {
@@ -1063,11 +1200,11 @@ ${JSON.stringify(executionResult, null, 2)}
         await new Promise(resolve => setTimeout(resolve, 10));
       }
       
-      console.log('🏁 流式处理循环结束，streamCompleted:', streamCompleted);
+      console.log('🏁 流式处理循环结束，总token数:', tokenCount, 'streamCompleted:', streamCompleted);
       
       // 处理缓存中剩余的数据
       if (chunkBuffer.trim()) {
-        console.log('📋 处理剩余数据:', chunkBuffer);
+        console.log('📋 处理剩余数据长度:', chunkBuffer.length);
       }
 
       // 确保消息被标记为完成
@@ -1084,7 +1221,7 @@ ${JSON.stringify(executionResult, null, 2)}
         )
       );
 
-      console.log('💬 最终助手内容:', assistantContent);
+      console.log('💬 最终模型输出完成，内容长度:', assistantContent.length, '字符');
 
     } catch (error: any) {
       console.error('发送消息失败:', error);

@@ -252,62 +252,6 @@ class LLMService:
         problem_description: str,
         context: Optional[Dict[str, Any]] = None,
         model: Optional[str] = None
-        """流式诊断问题"""
-        if not self.provider:
-            raise RuntimeError("LLM提供者未初始化")
-            
-        system_prompt = """你是一个专业的运维工程师，擅长诊断和解决各种系统问题。
-请根据用户描述的问题，提供详细的分析和解决方案。
-你的回答应该包括：
-1. 问题分析
-2. 可能的原因
-3. 排查步骤
-4. 解决方案
-5. 预防措施
-
-请用中文回答，语言要专业且易懂。"""
-            
-            if context:
-                context_str = "\n".join([f"{k}: {v}" for k, v in context.items()])
-                prompt = f"系统上下文信息：\n{context_str}\n\n问题描述：{problem_description}"
-            else:
-                prompt = f"问题描述：{problem_description}"
-        else:
-            # 基于执行结果的后续诊断
-            system_prompt = """你是一个专业的运维工程师，正在进行逐步诊断。
-
-根据上一步的执行结果，请：
-1. 分析执行结果的含义
-2. 给出ONE个具体的下一步建议
-3. 说明该步骤是否可以自动执行
-
-如果问题已经解决或定位，请明确说明"问题已解决"或"问题已定位"。
-
-请用中文回答，保持逐步引导的风格。"""
-            
-            if context is not None:
-                previous_steps = context.get('previous_steps', [])
-                last_result = context.get('last_execution_result', {})
-            else:
-                previous_steps = []
-                last_result = {}
-            
-            steps_history = "\n".join([
-                f"步骤{i+1}: {step['description']} -> 结果: {step.get('result', '未执行')}"
-                for i, step in enumerate(previous_steps)
-            ])
-            
-            prompt = f"""原始问题：{problem_description}
-
-已执行的步骤：
-{steps_history}
-
-最新执行结果：
-命令：{last_result.get('command', '')}
-输出：{last_result.get('output', '')}
-错误：{last_result.get('error', '无')}
-
-请基于以上信息给出下一步建议："""
     ) -> AsyncGenerator[str, None]:
         """流式诊断问题"""
         if not self.provider:
@@ -329,63 +273,6 @@ class LLMService:
             prompt = f"系统上下文信息：\n{context_str}\n\n问题描述：{problem_description}"
         else:
             prompt = f"问题描述：{problem_description}"
-=======
-        """流式诊断问题"""
-        if not self.provider:
-            raise RuntimeError("LLM提供者未初始化")
-            
-        system_prompt = """你是一个专业的运维工程师，擅长诊断和解决各种系统问题。
-请根据用户描述的问题，提供详细的分析和解决方案。
-你的回答应该包括：
-1. 问题分析
-2. 可能的原因
-3. 排查步骤
-4. 解决方案
-5. 预防措施
-
-请用中文回答，语言要专业且易懂。"""
-            
-            if context:
-                context_str = "\n".join([f"{k}: {v}" for k, v in context.items()])
-                prompt = f"系统上下文信息：\n{context_str}\n\n问题描述：{problem_description}"
-            else:
-                prompt = f"问题描述：{problem_description}"
-        else:
-            # 基于执行结果的后续诊断
-            system_prompt = """你是一个专业的运维工程师，正在进行逐步诊断。
-
-根据上一步的执行结果，请：
-1. 分析执行结果的含义
-2. 给出ONE个具体的下一步建议
-3. 说明该步骤是否可以自动执行
-
-如果问题已经解决或定位，请明确说明"问题已解决"或"问题已定位"。
-
-请用中文回答，保持逐步引导的风格。"""
-            
-            if context is not None:
-                previous_steps = context.get('previous_steps', [])
-                last_result = context.get('last_execution_result', {})
-            else:
-                previous_steps = []
-                last_result = {}
-            
-            steps_history = "\n".join([
-                f"步骤{i+1}: {step['description']} -> 结果: {step.get('result', '未执行')}"
-                for i, step in enumerate(previous_steps)
-            ])
-            
-            prompt = f"""原始问题：{problem_description}
-
-已执行的步骤：
-{steps_history}
-
-最新执行结果：
-命令：{last_result.get('command', '')}
-输出：{last_result.get('output', '')}
-错误：{last_result.get('error', '无')}
-
-请基于以上信息给出下一步建议："""
         
         logger.info("Starting stream diagnosis", model=model or ModelType.QWEN2)
         
@@ -400,23 +287,11 @@ class LLMService:
             ):
                 token_count += 1
                 if chunk.strip():  # 只处理非空内容
-                    # 多重方式强制输出日志
-                    print(f"💬 LLM_SERVICE PRINT: Token {token_count}: '{chunk[:10]}...'")
-                    import sys
-                    sys.stdout.flush()
-                    sys.stderr.flush()
-                    
                     logger.debug(f"LLM yielding token {token_count}: '{chunk[:10]}...'")
-                    # 强制刷新日志输出
-                    sys.stdout.flush()
                     yield chunk
-                    # 强制交出控制权
                     await asyncio.sleep(0)
                 
             logger.info("Stream diagnosis completed", total_tokens=token_count)
-            # 强制刷新日志输出
-            import sys
-            sys.stdout.flush()
                 
         except Exception as e:
             logger.error("Stream diagnosis failed", error=str(e), exception_type=type(e).__name__)
