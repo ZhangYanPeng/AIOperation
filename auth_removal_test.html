@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>认证移除测试页面</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .success {
+            color: #52c41a;
+            background: #f6ffed;
+            border: 1px solid #b7eb8f;
+            padding: 15px;
+            border-radius: 6px;
+            margin: 20px 0;
+        }
+        .test-item {
+            margin: 15px 0;
+            padding: 15px;
+            border: 1px solid #d9d9d9;
+            border-radius: 6px;
+        }
+        .test-result {
+            margin-top: 10px;
+            padding: 10px;
+            border-radius: 4px;
+        }
+        .pass { background: #f6ffed; color: #52c41a; }
+        .fail { background: #fff2f0; color: #ff4d4f; }
+        button {
+            background: #1890ff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background: #40a9ff;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎉 认证流程移除成功！</h1>
+        
+        <div class="success">
+            <h3>✅ 完成的修改：</h3>
+            <ul>
+                <li>前端移除了登录验证逻辑</li>
+                <li>API服务移除了认证头发送</li>
+                <li>后端API移除了认证中间件</li>
+                <li>统一后端端口为8003</li>
+                <li>创建匿名用户访问模式</li>
+            </ul>
+        </div>
+
+        <h2>🧪 功能测试</h2>
+        
+        <div class="test-item">
+            <h3>1. 后端健康检查</h3>
+            <button onclick="testBackendHealth()">测试后端连接</button>
+            <div id="backend-result" class="test-result"></div>
+        </div>
+
+        <div class="test-item">
+            <h3>2. API访问测试</h3>
+            <button onclick="testAPIAccess()">测试API访问</button>
+            <div id="api-result" class="test-result"></div>
+        </div>
+
+        <div class="test-item">
+            <h3>3. 诊断会话创建</h3>
+            <button onclick="testSessionCreation()">测试会话创建</button>
+            <div id="session-result" class="test-result"></div>
+        </div>
+
+        <div class="test-item">
+            <h3>4. 前端App访问</h3>
+            <p>前端应用地址: <a href="http://localhost:3000" target="_blank">http://localhost:3000</a></p>
+            <p>应该直接显示主页面，不需要登录</p>
+        </div>
+
+        <h2>📋 技术总结</h2>
+        <ul>
+            <li><strong>后端端口:</strong> 8003 (统一后端服务)</li>
+            <li><strong>前端端口:</strong> 3000</li>
+            <li><strong>认证状态:</strong> 已完全移除</li>
+            <li><strong>用户模式:</strong> 匿名访问</li>
+            <li><strong>API基础URL:</strong> http://localhost:8003/api/v1</li>
+        </ul>
+    </div>
+
+    <script>
+        async function testBackendHealth() {
+            const resultDiv = document.getElementById('backend-result');
+            resultDiv.innerHTML = '正在测试...';
+            
+            try {
+                const response = await fetch('http://localhost:8003/api/v1/diagnosis/sessions', {
+                    method: 'GET'
+                });
+                
+                if (response.ok) {
+                    resultDiv.innerHTML = '✅ 后端连接成功!';
+                    resultDiv.className = 'test-result pass';
+                } else {
+                    resultDiv.innerHTML = `❌ 响应错误: ${response.status}`;
+                    resultDiv.className = 'test-result fail';
+                }
+            } catch (error) {
+                resultDiv.innerHTML = `❌ 连接失败: ${error.message}`;
+                resultDiv.className = 'test-result fail';
+            }
+        }
+
+        async function testAPIAccess() {
+            const resultDiv = document.getElementById('api-result');
+            resultDiv.innerHTML = '正在测试...';
+            
+            try {
+                const response = await fetch('http://localhost:8003/api/v1/diagnosis/sessions?page=1&size=10', {
+                    method: 'GET',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    }
+                });
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    resultDiv.innerHTML = `✅ API访问成功! 返回数据: ${JSON.stringify(data, null, 2)}`;
+                    resultDiv.className = 'test-result pass';
+                } else {
+                    resultDiv.innerHTML = `❌ API响应错误: ${response.status}`;
+                    resultDiv.className = 'test-result fail';
+                }
+            } catch (error) {
+                resultDiv.innerHTML = `❌ API访问失败: ${error.message}`;
+                resultDiv.className = 'test-result fail';
+            }
+        }
+
+        async function testSessionCreation() {
+            const resultDiv = document.getElementById('session-result');
+            resultDiv.innerHTML = '正在测试...';
+            
+            try {
+                const response = await fetch('http://localhost:8003/api/v1/diagnosis/sessions', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        problem_description: '测试问题：网站无法访问',
+                        initial_context: { test: true }
+                    })
+                });
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    resultDiv.innerHTML = `✅ 会话创建成功! 会话ID: ${data.id}`;
+                    resultDiv.className = 'test-result pass';
+                } else {
+                    resultDiv.innerHTML = `❌ 会话创建失败: ${response.status}`;
+                    resultDiv.className = 'test-result fail';
+                }
+            } catch (error) {
+                resultDiv.innerHTML = `❌ 会话创建失败: ${error.message}`;
+                resultDiv.className = 'test-result fail';
+            }
+        }
+
+        // 页面加载时自动测试后端连接
+        window.onload = function() {
+            setTimeout(testBackendHealth, 1000);
+        };
+    </script>
+</body>
+</html>

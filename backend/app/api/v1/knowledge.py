@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
 from app.models.database import get_session, User
-from app.api.v1.auth import get_current_user
+# from app.api.v1.auth import get_current_user  # 已移除认证
 from app.core.logging import get_logger
 from app.services.vector.vector_service import get_vector_service, VectorService
 from app.core.config import settings
@@ -64,7 +64,7 @@ async def upload_document(
     description: Optional[str] = Form(None),
     category: Optional[str] = Form("general"),
     vector_service: VectorService = Depends(get_vector_service),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """上传知识库文档"""
@@ -107,7 +107,7 @@ async def upload_document(
             file_path=file_path,
             filename=file.filename,
             metadata={
-                "user_id": str(current_user.id),
+                "user_id": "anonymous",
                 "username": current_user.username,
                 "description": description or "",
                 "category": category,
@@ -148,13 +148,13 @@ async def get_documents(
     page_size: int = Query(20, description="每页数量"),
     category: Optional[str] = Query(None, description="类别过滤"),
     vector_service: VectorService = Depends(get_vector_service),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """获取知识库文档列表"""
     try:
         documents = await vector_service.list_documents(
-            user_id=str(current_user.id),
+            user_id="anonymous",
             page=page,
             page_size=page_size,
             category=category
@@ -180,7 +180,7 @@ async def get_documents(
 async def get_document(
     document_id: str,
     vector_service: VectorService = Depends(get_vector_service),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """获取文档详情"""
@@ -191,7 +191,7 @@ async def get_document(
             raise HTTPException(status_code=404, detail="文档不存在")
         
         # 检查权限
-        if document.get("metadata", {}).get("user_id") != str(current_user.id):
+        if document.get("metadata", {}).get("user_id") != "anonymous":
             raise HTTPException(status_code=403, detail="没有权限访问此文档")
         
         return {
@@ -211,7 +211,7 @@ async def get_document(
 async def download_document(
     document_id: str,
     vector_service: VectorService = Depends(get_vector_service),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """下载文档"""
@@ -226,7 +226,7 @@ async def download_document(
             raise HTTPException(status_code=404, detail="文档不存在")
         
         # 检查权限
-        if document.get("metadata", {}).get("user_id") != str(current_user.id):
+        if document.get("metadata", {}).get("user_id") != "anonymous":
             raise HTTPException(status_code=403, detail="没有权限下载此文档")
         
         # 构建文件路径
@@ -260,7 +260,7 @@ async def download_document(
 async def delete_document(
     document_id: str,
     vector_service: VectorService = Depends(get_vector_service),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """删除文档"""
@@ -270,7 +270,7 @@ async def delete_document(
         if not document:
             raise HTTPException(status_code=404, detail="文档不存在")
         
-        if document.get("metadata", {}).get("user_id") != str(current_user.id):
+        if document.get("metadata", {}).get("user_id") != "anonymous":
             raise HTTPException(status_code=403, detail="没有权限删除此文档")
         
         # 删除文档
@@ -305,14 +305,14 @@ async def delete_document(
 async def search_documents(
     request: SearchRequest,
     vector_service: VectorService = Depends(get_vector_service),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """搜索知识库文档"""
     try:
         # 添加用户过滤条件
         filters = request.filters or {}
-        filters["user_id"] = str(current_user.id)
+        filters["user_id"] = "anonymous"
         
         results = await vector_service.search(
             query=request.query,
@@ -339,12 +339,12 @@ async def search_documents(
 @router.get("/stats", response_model=Dict[str, Any])
 async def get_knowledge_stats(
     vector_service: VectorService = Depends(get_vector_service),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """获取知识库统计信息"""
     try:
-        stats = await vector_service.get_stats(user_id=str(current_user.id))
+        stats = await vector_service.get_stats(user_id="anonymous")
         
         return {
             "code": 200,
@@ -361,7 +361,7 @@ async def get_knowledge_stats(
 async def reindex_document(
     document_id: str,
     vector_service: VectorService = Depends(get_vector_service),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """重新索引文档"""
@@ -371,7 +371,7 @@ async def reindex_document(
         if not document:
             raise HTTPException(status_code=404, detail="文档不存在")
         
-        if document.get("metadata", {}).get("user_id") != str(current_user.id):
+        if document.get("metadata", {}).get("user_id") != "anonymous":
             raise HTTPException(status_code=403, detail="没有权限重新索引此文档")
         
         # 重新索引

@@ -3,7 +3,7 @@ API v1 路由配置
 """
 import os
 from fastapi import APIRouter
-from app.api.v1.auth import router as auth_router
+# from app.api.v1.auth import router as auth_router  # 已移除认证
 from app.api.v1.diagnosis import router as diagnosis_router
 from app.api.v1.diagnosis_stream import router as diagnosis_stream_router
 from app.api.v1.execution import router as execution_router
@@ -25,7 +25,7 @@ from app.api.v1.test_logs import router as test_logs_router
 api_router = APIRouter()
 
 # 注册各模块路由
-api_router.include_router(auth_router, prefix="/auth", tags=["认证"])
+# api_router.include_router(auth_router, prefix="/auth", tags=["认证"])  # 已移除认证
 api_router.include_router(diagnosis_router, prefix="/diagnosis", tags=["诊断"])
 api_router.include_router(diagnosis_stream_router, prefix="/diagnosis", tags=["流式诊断"])
 api_router.include_router(execution_router, prefix="/execution", tags=["执行"])

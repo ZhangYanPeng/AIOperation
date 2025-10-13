@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
 from app.models.database import get_session, User
-from app.api.v1.auth import get_current_user
+# from app.api.v1.auth import get_current_user  # 已移除认证
 from app.core.logging import get_logger
 from app.services.execution.execution_engine import get_execution_engine, ExecutionEngine
 from app.services.queue.producer import get_task_producer, TaskProducer
@@ -57,7 +57,7 @@ async def execute_command(
     background_tasks: BackgroundTasks,
     execution_engine: ExecutionEngine = Depends(get_execution_engine),
     producer: TaskProducer = Depends(get_task_producer),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """执行单个命令"""
@@ -70,7 +70,7 @@ async def execute_command(
                 command=request.command,
                 environment=request.environment,
                 session_id=request.session_id or str(uuid.uuid4()),
-                user_id=str(current_user.id),
+                user_id="anonymous",
                 priority=request.priority,
                 timeout=request.timeout
             )
@@ -95,7 +95,7 @@ async def execute_command(
                 command=request.command,
                 environment=request.environment,
                 timeout=request.timeout,
-                user_id=str(current_user.id),
+                user_id="anonymous",
                 session_id=request.session_id
             )
             
@@ -125,7 +125,7 @@ async def execute_command(
 async def execute_batch_commands(
     request: BatchExecutionRequest,
     execution_engine: ExecutionEngine = Depends(get_execution_engine),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """批量执行命令"""
@@ -140,7 +140,7 @@ async def execute_batch_commands(
             } for cmd in request.commands],
             sequential=request.sequential,
             stop_on_error=request.stop_on_error,
-            user_id=str(current_user.id)
+            user_id="anonymous"
         )
         
         return {
@@ -170,7 +170,7 @@ async def execute_batch_commands(
 async def get_execution_result(
     execution_id: str,
     execution_engine: ExecutionEngine = Depends(get_execution_engine),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """获取执行结果"""
@@ -209,13 +209,13 @@ async def get_execution_history(
     offset: int = 0,
     status: Optional[str] = None,
     execution_engine: ExecutionEngine = Depends(get_execution_engine),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """获取执行历史"""
     try:
         history = await execution_engine.get_execution_history(
-            user_id=str(current_user.id),
+            user_id="anonymous",
             limit=limit,
             offset=offset,
             status=status
@@ -249,7 +249,7 @@ async def get_execution_history(
 async def stop_execution(
     execution_id: str,
     execution_engine: ExecutionEngine = Depends(get_execution_engine),
-    current_user: User = Depends(get_current_user),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
     db: AsyncSession = Depends(get_session)
 ):
     """停止执行"""

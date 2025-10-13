@@ -4,6 +4,7 @@
 """
 from typing import Dict, List, Any, Optional, AsyncGenerator
 import asyncio
+import time
 from agents.base_agent import BaseAgent, AgentRole, AgentMessage, AgentTask
 from agents.diagnosis_agent import DiagnosisAgent
 from agents.knowledge_agent import KnowledgeAgent
@@ -157,14 +158,8 @@ class AgentCoordinator:
             return
         
         try:
-<<<<<<< HEAD
             # 使用新的逐步诊断方法
             problem_description = self.session_contexts[session_id].get("original_problem", user_message)
-=======
-            # 流式生成诊断结果
-            problem_description = user_message
-            logger.info("Starting stream diagnosis", problem=problem_description)
->>>>>>> f940991654d19faf55063af75fb704a4278907c8
             
             # 确保LLM服务可用
             if not diagnosis_agent.llm_service:
@@ -183,8 +178,6 @@ class AgentCoordinator:
                     "message": "LLM提供者不可用：Ollama客户端未初始化"
                 }
                 return
-<<<<<<< HEAD
-=======
             
             token_count = 0
             async for chunk in diagnosis_agent.llm_service.stream_diagnose_problem(
@@ -213,7 +206,6 @@ class AgentCoordinator:
                     await asyncio.sleep(0)
                     
             logger.info("Stream diagnosis completed", total_tokens=token_count)
->>>>>>> f940991654d19faf55063af75fb704a4278907c8
             
             yield {
                 "type": "thinking",
@@ -222,10 +214,56 @@ class AgentCoordinator:
                 "progress": 60
             }
             
-            # 使用新的逐步诊断方法
+            # 先查询知识库获取相关诊断流程
+            knowledge_agent = self.agents.get("knowledge_agent")
+            
+            yield {
+                "type": "thinking",
+                "status": "searching_knowledge",
+                "message": "正在查询知识库中的诊断流程...",
+                "progress": 70
+            }
+            
+            # 查询知识库获取相关的诊断流程文档
+            knowledge_results = []
+            if knowledge_agent:
+                try:
+                    # 构建知识库查询
+                    knowledge_query = f"网站访问故障 诊断流程 {problem_description}"
+                    
+                    # 创建知识查询消息
+                    knowledge_message = AgentMessage(
+                        id=f"knowledge_query_{session_id}",
+                        sender="coordinator",
+                        receiver="knowledge_agent",
+                        content=knowledge_query,
+                        message_type="knowledge_query",
+                        metadata={
+                            "context": self.session_contexts[session_id],
+                            "session_id": session_id
+                        },
+                        timestamp=time.time()
+                    )
+                    
+                    # 查询知识库
+                    knowledge_response = await knowledge_agent.process_message(knowledge_message)
+                    if knowledge_response and knowledge_response.metadata:
+                        knowledge_results = knowledge_response.metadata.get("search_results", [])
+                        
+                        logger.info(f"Found {len(knowledge_results)} knowledge documents for diagnosis")
+                        
+                except Exception as e:
+                    logger.error(f"Knowledge query failed: {e}")
+            
+            # 使用知识库结果增强的诊断方法
+            knowledge_context = {
+                **self.session_contexts[session_id],
+                "knowledge_base_results": knowledge_results
+            }
+            
             next_step_data = await diagnosis_agent.llm_service.generate_next_step(
                 problem_description=problem_description,
-                context=self.session_contexts[session_id]
+                context=knowledge_context
             )
             
             # 更新会话上下文
@@ -266,7 +304,6 @@ class AgentCoordinator:
             yield {
                 "type": "error",
                 "message": f"处理失败: {error_msg}"
-<<<<<<< HEAD
             }
     
     async def process_execution_feedback(
@@ -344,8 +381,6 @@ class AgentCoordinator:
             yield {
                 "type": "error",
                 "message": f"处理执行反馈失败: {error_msg}"
-=======
->>>>>>> f940991654d19faf55063af75fb704a4278907c8
             }
     
     def _route_message(self, message: AgentMessage) -> Optional[BaseAgent]:

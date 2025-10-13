@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>流式接口测试 - 修复验证</title>
+    <style>
+        body {
+            font-family: 'Microsoft YaHei', Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #2c3e50;
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .test-section {
+            margin: 20px 0;
+            padding: 20px;
+            border: 1px solid #e0e0e0;
+            border-radius: 5px;
+            background: #fafafa;
+        }
+        .test-section h3 {
+            color: #34495e;
+            margin-top: 0;
+        }
+        button {
+            background: #3498db;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background: #2980b9;
+        }
+        button:disabled {
+            background: #bdc3c7;
+            cursor: not-allowed;
+        }
+        .result {
+            margin-top: 15px;
+            padding: 10px;
+            border-radius: 3px;
+            white-space: pre-wrap;
+            font-family: monospace;
+        }
+        .success {
+            background: #d4edda;
+            border: 1px solid #c3e6cb;
+            color: #155724;
+        }
+        .error {
+            background: #f8d7da;
+            border: 1px solid #f5c6cb;
+            color: #721c24;
+        }
+        .info {
+            background: #d1ecf1;
+            border: 1px solid #bee5eb;
+            color: #0c5460;
+        }
+        .loading {
+            background: #fff3cd;
+            border: 1px solid #ffeaa7;
+            color: #856404;
+        }
+        input[type="text"] {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 3px;
+            margin: 10px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔧 流式接口修复验证</h1>
+        
+        <div class="test-section">
+            <h3>📡 后端连接测试</h3>
+            <button onclick="testBackendHealth()">测试后端健康检查</button>
+            <div id="healthResult" class="result" style="display: none;"></div>
+        </div>
+
+        <div class="test-section">
+            <h3>📝 创建诊断会话</h3>
+            <input type="text" id="problemInput" placeholder="输入问题描述..." value="测试网络连接问题">
+            <button onclick="createSession()">创建会话</button>
+            <div id="sessionResult" class="result" style="display: none;"></div>
+        </div>
+
+        <div class="test-section">
+            <h3>💬 流式诊断测试</h3>
+            <input type="text" id="sessionIdInput" placeholder="会话ID（从上面获取）">
+            <input type="text" id="messageInput" placeholder="输入消息..." value="请分析这个网络问题">
+            <button onclick="testStreamChat()" id="streamBtn">测试流式对话</button>
+            <div id="streamResult" class="result" style="display: none;"></div>
+        </div>
+
+        <div class="test-section">
+            <h3>📊 测试结果总结</h3>
+            <div id="summaryResult" class="result info">
+                测试完成后，这里会显示总结信息
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:8000/api/v1';
+        let testResults = {
+            health: false,
+            session: false,
+            stream: false
+        };
+
+        function showResult(elementId, message, type = 'info') {
+            const element = document.getElementById(elementId);
+            element.className = `result ${type}`;
+            element.textContent = message;
+            element.style.display = 'block';
+            updateSummary();
+        }
+
+        async function testBackendHealth() {
+            showResult('healthResult', '正在测试后端连接...', 'loading');
+            
+            try {
+                const response = await fetch(`${API_BASE}/health`);
+                if (response.ok) {
+                    const data = await response.json();
+                    showResult('healthResult', `✅ 后端连接成功！\n状态: ${data.status}\n消息: ${data.message}\n版本: ${data.version}`, 'success');
+                    testResults.health = true;
+                } else {
+                    showResult('healthResult', `❌ 后端响应异常: ${response.status} ${response.statusText}`, 'error');
+                }
+            } catch (error) {
+                showResult('healthResult', `❌ 连接失败: ${error.message}`, 'error');
+            }
+        }
+
+        async function createSession() {
+            const problem = document.getElementById('problemInput').value;
+            if (!problem.trim()) {
+                showResult('sessionResult', '❌ 请输入问题描述', 'error');
+                return;
+            }
+
+            showResult('sessionResult', '正在创建诊断会话...', 'loading');
+            
+            try {
+                const response = await fetch(`${API_BASE}/diagnosis/sessions`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        problem_description: problem
+                    })
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    showResult('sessionResult', `✅ 会话创建成功！\n会话ID: ${data.id}\n问题: ${data.problem_description}\n状态: ${data.status}`, 'success');
+                    document.getElementById('sessionIdInput').value = data.id;
+                    testResults.session = true;
+                } else {
+                    showResult('sessionResult', `❌ 创建会话失败: ${response.status} ${response.statusText}`, 'error');
+                }
+            } catch (error) {
+                showResult('sessionResult', `❌ 请求失败: ${error.message}`, 'error');
+            }
+        }
+
+        async function testStreamChat() {
+            const sessionId = document.getElementById('sessionIdInput').value;
+            const message = document.getElementById('messageInput').value;
+            
+            if (!sessionId.trim()) {
+                showResult('streamResult', '❌ 请先创建会话获取会话ID', 'error');
+                return;
+            }
+            
+            if (!message.trim()) {
+                showResult('streamResult', '❌ 请输入消息内容', 'error');
+                return;
+            }
+
+            const streamBtn = document.getElementById('streamBtn');
+            streamBtn.disabled = true;
+            showResult('streamResult', '正在测试流式对话...', 'loading');
+            
+            try {
+                const response = await fetch(`${API_BASE}/diagnosis/sessions/${sessionId}/stream`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        message: message,
+                        message_type: 'user'
+                    })
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    showResult('streamResult', `✅ 流式接口测试成功！\n会话ID: ${data.session_id}\n状态: ${data.status}\n响应: ${data.message}`, 'success');
+                    testResults.stream = true;
+                } else {
+                    showResult('streamResult', `❌ 流式请求失败: ${response.status} ${response.statusText}`, 'error');
+                }
+            } catch (error) {
+                showResult('streamResult', `❌ 流式请求异常: ${error.message}`, 'error');
+            } finally {
+                streamBtn.disabled = false;
+            }
+        }
+
+        function updateSummary() {
+            const passed = Object.values(testResults).filter(Boolean).length;
+            const total = Object.keys(testResults).length;
+            
+            let summary = `🧪 测试进度: ${passed}/${total} 通过\n\n`;
+            summary += `📡 后端健康检查: ${testResults.health ? '✅ 通过' : '❌ 未通过'}\n`;
+            summary += `📝 会话创建: ${testResults.session ? '✅ 通过' : '❌ 未通过'}\n`;
+            summary += `💬 流式对话: ${testResults.stream ? '✅ 通过' : '❌ 未通过'}\n\n`;
+            
+            if (passed === total) {
+                summary += `🎉 所有测试通过！前后端连接正常，流式接口修复成功！\n`;
+                summary += `现在可以正常使用前端的聊天功能了。`;
+                document.getElementById('summaryResult').className = 'result success';
+            } else {
+                summary += `⚠️ 还有 ${total - passed} 个测试未通过，请检查相关问题。`;
+                document.getElementById('summaryResult').className = 'result info';
+            }
+            
+            document.getElementById('summaryResult').textContent = summary;
+        }
+
+        // 页面加载完成后自动测试后端连接
+        window.addEventListener('load', () => {
+            setTimeout(testBackendHealth, 1000);
+        });
+    </script>
+</body>
+</html>

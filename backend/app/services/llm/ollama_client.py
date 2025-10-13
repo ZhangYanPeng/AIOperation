@@ -12,35 +12,55 @@ from app.services.cache.decorators import cache_result
 
 logger = get_logger(__name__)
 
+# 导入基于requests的流式客户端
+try:
+    from app.services.llm.streaming_client import get_requests_ollama_client, RequestsOllamaClient
+    REQUESTS_CLIENT_AVAILABLE = True
+except ImportError:
+    REQUESTS_CLIENT_AVAILABLE = False
+    logger.warning("Requests streaming client not available, falling back to httpx")
+    get_requests_ollama_client = None
+    RequestsOllamaClient = None
+
 
 class OllamaClient:
     """Ollama客户端"""
     
-    def __init__(self, base_url: Optional[str] = None, timeout: Optional[int] = None):
+    def __init__(self, base_url: Optional[str] = None, timeout: Optional[int] = None, use_requests: bool = True):
         self.base_url = base_url or settings.ollama.base_url
         self.timeout = timeout or settings.ollama.timeout
         self.read_timeout = getattr(settings.ollama, 'read_timeout', 600)
         self.connect_timeout = getattr(settings.ollama, 'connect_timeout', 30)
         self.default_model = settings.ollama.default_model
         self.max_retries = settings.ollama.max_retries
+        self.use_requests = use_requests and REQUESTS_CLIENT_AVAILABLE
         
-        # HTTP客户端配置 - 优化版本，平衡性能和响应性
-        self.client = httpx.AsyncClient(
-            base_url=self.base_url,
-            timeout=httpx.Timeout(
-                timeout=self.timeout,
-                read=self.read_timeout,  # 优化为5分钟，平衡响应性
-                connect=self.connect_timeout  # 优化为10秒，快速失败检测
-            ),
-            limits=httpx.Limits(
-                max_connections=getattr(settings.ollama, 'max_connections', 20),
-                max_keepalive_connections=getattr(settings.ollama, 'max_keepalive_connections', 10)
+        if self.use_requests:
+            logger.info("Using requests-based streaming client for Ollama")
+            self.requests_client = None  # 延迟初始化，类型为 RequestsOllamaClient 或 None
+            self.client = None  # requests模式下不使用httpx客户端
+        else:
+            logger.info("Using httpx-based client for Ollama")
+            self.requests_client = None
+            # HTTP客户端配置 - 优化版本，平衡性能和响应性
+            self.client = httpx.AsyncClient(
+                base_url=self.base_url,
+                timeout=httpx.Timeout(
+                    timeout=self.timeout,
+                    read=self.read_timeout,  # 优化为5分钟，平衡响应性
+                    connect=self.connect_timeout  # 优化为10秒，快速失败检测
+                ),
+                limits=httpx.Limits(
+                    max_connections=getattr(settings.ollama, 'max_connections', 20),
+                    max_keepalive_connections=getattr(settings.ollama, 'max_keepalive_connections', 10)
+                )
             )
-        )
     
     async def __aenter__(self):
         # 连接预热，提高首次请求性能
         try:
+            if self.use_requests and get_requests_ollama_client:
+                self.requests_client = await get_requests_ollama_client()
             await self.health_check()
             logger.info("Ollama client connection pre-warmed successfully")
         except Exception as e:
@@ -52,15 +72,24 @@ class OllamaClient:
     
     async def close(self):
         """关闭客户端"""
-        await self.client.aclose()
+        if self.use_requests and self.requests_client:
+            await self.requests_client.close()
+        elif hasattr(self, 'client') and self.client:
+            await self.client.aclose()
     
     async def health_check(self) -> bool:
         """健康检查"""
         try:
-            response = await self.client.get("/api/tags", timeout=5.0)
-            return response.status_code == 200
+            if self.use_requests and self.requests_client:
+                return await self.requests_client.health_check()
+            elif hasattr(self, 'client') and self.client:
+                response = await self.client.get("/api/tags", timeout=5.0)
+                return response.status_code == 200
+            else:
+                logger.warning("No valid client available for health check")
+                return False
         except Exception as e:
-            logger.error("Ollama health check failed", error=str(e))
+            logger.error("Ollama health check failed", error=str(e), base_url=self.base_url)
             return False
     
     async def list_models(self) -> List[Dict[str, Any]]:
@@ -129,7 +158,23 @@ class OllamaClient:
             response.raise_for_status()
             
             if stream:
-                return {"response": self._stream_response(response)}
+                if self.use_requests and self.requests_client:
+                    # 使用requests流式客户端
+                    return {"response": self._stream_response_requests(
+                        prompt=prompt,
+                        model=model,
+                        system=system,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        **kwargs
+                    )}
+                else:
+                    # 使用httpx流式响应
+                    if not hasattr(self, 'client') or not self.client:
+                        raise Exception("httpx client not available")
+                    response = await self.client.post("/api/generate", json=payload)
+                    response.raise_for_status()
+                    return {"response": self._stream_response(response)}
             else:
                 data = response.json()
                 return {
@@ -142,15 +187,69 @@ class OllamaClient:
                 }
         
         except Exception as e:
-            logger.error("Generation failed", model=model, error=str(e))
-            raise
+            error_msg = str(e)
+            logger.error("Generation failed", model=model, error=error_msg)
+            
+            # 提供更详细的错误信息
+            if "timeout" in error_msg.lower():
+                raise Exception(f"Ollama连接失败: 请求超时，模型可能正在加载中，请稍后重试")
+            elif "connection" in error_msg.lower():
+                raise Exception(f"Ollama连接失败: 无法连接到Ollama服务({self.base_url})")
+            elif "404" in error_msg:
+                raise Exception(f"Ollama连接失败: 模型'{model}'不存在")
+            elif "500" in error_msg:
+                raise Exception(f"Ollama连接失败: 服务器内部错误")
+            else:
+                raise Exception(f"Ollama连接失败: {error_msg}")
+    
+    async def _stream_response_requests(self,
+                                       prompt: str,
+                                       model: str,
+                                       system: Optional[str] = None,
+                                       temperature: float = 0.7,
+                                       max_tokens: Optional[int] = None,
+                                       **kwargs) -> AsyncGenerator[str, None]:
+        """使用requests客户端进行流式响应"""
+        try:
+            print("🔥 OLLAMA: Starting requests stream response processing")
+            sys.stdout.flush()
+            logger.info("Starting requests-based stream generation")
+            
+            if not self.requests_client:
+                raise Exception("Requests client not available")
+            
+            chunk_count = 0
+            async for chunk in self.requests_client.stream_generate(
+                prompt=prompt,
+                model=model,
+                system=system,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs
+            ):
+                chunk_count += 1
+                print(f"🔥 OLLAMA: Yielding requests chunk {chunk_count}: '{chunk[:10]}...'")
+                sys.stdout.flush()
+                logger.debug(f"Ollama yielding requests chunk {chunk_count}: '{chunk[:10]}...'")
+                yield chunk
+                await asyncio.sleep(0)  # 强制交出控制权
+                
+            print(f"🔥 OLLAMA: requests Stream completed, total chunks: {chunk_count}")
+            sys.stdout.flush()
+            logger.info(f"requests Stream completed, total chunks: {chunk_count}")
+            
+        except Exception as e:
+            print(f"🔥 OLLAMA: requests Stream error: {str(e)}")
+            sys.stdout.flush()
+            logger.error(f"requests Stream error: {str(e)}")
+            raise Exception(f"StreamError: requests流式响应错误 - {str(e)}")
     
     async def _stream_response(self, response: httpx.Response) -> AsyncGenerator[str, None]:
-        """处理流式响应 - 优化版本，解决缓冲延迟问题"""
+        """处理httpx流式响应 - 优化版本，解决缓冲延迟问题"""
         try:
-            print("🔥 OLLAMA: Starting stream response processing")
+            print("🔥 OLLAMA: Starting httpx stream response processing")
             sys.stdout.flush()
-            logger.debug("Starting stream response processing")
+            logger.debug("Starting httpx stream response processing")
             
             line_count = 0
             chunk_count = 0
@@ -177,11 +276,11 @@ class OllamaClient:
                                         chunk = data["response"]
                                         if chunk:  # 只返回非空内容
                                             chunk_count += 1
-                                            print(f"🔥 OLLAMA: Yielding chunk {chunk_count}: '{chunk[:10]}...'")
+                                            print(f"🔥 OLLAMA: Yielding httpx chunk {chunk_count}: '{chunk[:10]}...'")
                                             sys.stdout.flush()
                                             sys.stderr.flush()
                                             
-                                            logger.debug(f"Ollama yielding chunk {chunk_count}: '{chunk[:10]}...'")
+                                            logger.debug(f"Ollama yielding httpx chunk {chunk_count}: '{chunk[:10]}...'")
                                             # 强制刷新日志输出
                                             sys.stdout.flush()
                                             yield chunk
@@ -190,18 +289,18 @@ class OllamaClient:
                                             await asyncio.sleep(0.001)  # 微小延迟，优化性能
                                             
                                     if data.get("done", False):
-                                        print(f"🔥 OLLAMA: Stream completed with done flag, total chunks: {chunk_count}")
+                                        print(f"🔥 OLLAMA: httpx Stream completed with done flag, total chunks: {chunk_count}")
                                         sys.stdout.flush()
-                                        logger.debug(f"Stream completed with done flag, total chunks: {chunk_count}")
+                                        logger.debug(f"httpx Stream completed with done flag, total chunks: {chunk_count}")
                                         return
                                 except json.JSONDecodeError as e:
                                     logger.warning(f"JSON decode error on line {line_count}: {e}")
                                     continue
             except asyncio.TimeoutError:
-                logger.error("Stream response timeout")
-                raise Exception("ReadTimeout: 流式响应读取超时")
+                logger.error("httpx Stream response timeout")
+                raise Exception("ReadTimeout: httpx流式响应读取超时")
             except Exception as e:
-                logger.error(f"Stream response read error: {e}")
+                logger.error(f"httpx Stream response read error: {e}")
                 raise Exception(f"ReadTimeout: {str(e)}")
             
             # 处理最后的缓冲区内容（如果有）
@@ -212,25 +311,25 @@ class OllamaClient:
                         chunk = data["response"]
                         if chunk:
                             chunk_count += 1
-                            print(f"🔥 OLLAMA: Final chunk {chunk_count}: '{chunk[:10]}...'")
+                            print(f"🔥 OLLAMA: Final httpx chunk {chunk_count}: '{chunk[:10]}...'")
                             sys.stdout.flush()
                             yield chunk
                 except json.JSONDecodeError:
                     pass
             
-            print(f"🔥 OLLAMA: Stream processing completed, total lines: {line_count}, chunks: {chunk_count}")
+            print(f"🔥 OLLAMA: httpx Stream processing completed, total lines: {line_count}, chunks: {chunk_count}")
             sys.stdout.flush()
-            logger.debug(f"Stream processing completed, total lines: {line_count}, chunks: {chunk_count}")
+            logger.debug(f"httpx Stream processing completed, total lines: {line_count}, chunks: {chunk_count}")
             
         except Exception as e:
-            print(f"🔥 OLLAMA: Stream response error: {str(e)}")
+            print(f"🔥 OLLAMA: httpx Stream response error: {str(e)}")
             sys.stdout.flush()
-            logger.error("Stream response error", error=str(e))
+            logger.error("httpx Stream response error", error=str(e))
             # 重新抛出更明确的错误信息
             if "timeout" in str(e).lower() or "ReadTimeout" in str(e):
-                raise Exception(f"ReadTimeout: Ollama流式响应超时 - {str(e)}")
+                raise Exception(f"ReadTimeout: Ollama httpx流式响应超时 - {str(e)}")
             else:
-                raise Exception(f"ReadTimeout: Ollama流式响应错误 - {str(e)}")
+                raise Exception(f"ReadTimeout: Ollama httpx流式响应错误 - {str(e)}")
     
     async def chat(
         self,
@@ -346,11 +445,11 @@ class OllamaClient:
 _ollama_client: Optional[OllamaClient] = None
 
 
-async def get_ollama_client() -> OllamaClient:
+async def get_ollama_client(use_requests: bool = True) -> OllamaClient:
     """获取Ollama客户端实例"""
     global _ollama_client
     if _ollama_client is None:
-        _ollama_client = OllamaClient()
+        _ollama_client = OllamaClient(use_requests=use_requests)
     return _ollama_client
 
 

@@ -67,13 +67,14 @@ class LLMProvider(ABC):
 class OllamaProvider(LLMProvider):
     """Ollama提供者实现"""
     
-    def __init__(self):
+    def __init__(self, use_requests: bool = True):
         self.client = None
+        self.use_requests = use_requests
     
     async def _get_client(self):
         """获取客户端"""
         if self.client is None:
-            self.client = await get_ollama_client()
+            self.client = await get_ollama_client(use_requests=self.use_requests)
         return self.client
     
     async def generate(
@@ -138,35 +139,54 @@ class OllamaProvider(LLMProvider):
         max_tokens: Optional[int] = None,
         **kwargs
     ) -> AsyncGenerator[str, None]:
-        """流式生成"""
+        """流式生成，优先使用requests客户端"""
         client = await self._get_client()
         
         try:
+            logger.info(f"Starting stream generation, using_requests: {self.use_requests}")
+            
             # 直接开始流式生成，不等待完整结果
             model = model or client.default_model
             
-            payload = {
-                "model": model,
-                "prompt": prompt,
-                "stream": True,
-                "options": {
-                    "temperature": temperature,
-                    **({"num_predict": max_tokens} if max_tokens else {}),
+            if self.use_requests and hasattr(client, 'use_requests') and client.use_requests and client.requests_client:
+                # 使用requests流式客户端
+                logger.info("Using requests-based streaming client")
+                async for chunk in client.requests_client.stream_generate(
+                    prompt=prompt,
+                    model=model,
+                    system=system,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
                     **kwargs
+                ):
+                    yield chunk
+            else:
+                # 回退到httpx流式响应
+                logger.info("Falling back to httpx-based streaming client")
+                payload = {
+                    "model": model,
+                    "prompt": prompt,
+                    "stream": True,
+                    "options": {
+                        "temperature": temperature,
+                        **({"num_predict": max_tokens} if max_tokens else {}),
+                        **kwargs
+                    }
                 }
-            }
-            
-            if system:
-                payload["system"] = system
-            
-            # 直接发起HTTP请求并开始流式处理
-            import httpx
-            response = await client.client.post("/api/generate", json=payload)
-            response.raise_for_status()
-            
-            # 立即开始处理流式响应，不等待缓冲
-            async for chunk in client._stream_response(response):
-                yield chunk
+                
+                if system:
+                    payload["system"] = system
+                
+                # 直接发起HTTP请求并开始流式处理
+                import httpx
+                if not hasattr(client, 'client') or not client.client:
+                    raise Exception("httpx client not available")
+                response = await client.client.post("/api/generate", json=payload)
+                response.raise_for_status()
+                
+                # 立即开始处理流式响应，不等待缓冲
+                async for chunk in client._stream_response(response):
+                    yield chunk
                 
         except Exception as e:
             logger.error("Ollama stream generate failed", error=str(e))
@@ -202,12 +222,13 @@ class OllamaProvider(LLMProvider):
 
 
 class LLMService:
-    """统一的LLM服务"""
+    """统一的LLM服务，支持requests流式客户端"""
     
-    def __init__(self, provider: Optional[LLMProvider] = None):
+    def __init__(self, provider: Optional[LLMProvider] = None, use_requests: bool = True):
         try:
-            self.provider = provider or OllamaProvider()
-            logger.info("LLM service initialized successfully")
+            self.provider = provider or OllamaProvider(use_requests=use_requests)
+            self.use_requests = use_requests
+            logger.info(f"LLM service initialized successfully, using_requests: {use_requests}")
         except Exception as e:
             logger.error("Failed to initialize LLM service", error=str(e))
             self.provider = None
@@ -418,39 +439,62 @@ class LLMService:
         
         # 检查是否是首次诊断
         is_initial = context is None or context.get('previous_steps') is None
+        knowledge_results = context.get('knowledge_base_results', []) if context else []
         
         if is_initial:
-            system_prompt = """你是一个专业的运维工程师。请采用逐步引导的方式诊断问题。
+            # 构建知识库增强的system prompt
+            knowledge_text = ""
+            if knowledge_results:
+                knowledge_text = "\n\n相关知识库信息：\n"
+                for idx, result in enumerate(knowledge_results[:3]):
+                    title = result.get('metadata', {}).get('title', f'知识条目{idx+1}')
+                    content = result.get('content', '')[:500]  # 限制长度
+                    knowledge_text += f"\n{idx+1}. {title}\n{content}\n"
+            
+            system_prompt = f"""你是一个专业的运维工程师。请采用逐步引导的方式诊断问题。
+
+重要：如果知识库中有相关的诊断流程，请优先按照知识库中的步骤执行。{knowledge_text}
 
 请回复 JSON 格式：
-{
+{{
   "analysis": "简要问题分析",
-  "next_step": {
+  "next_step": {{
     "description": "下一步具体操作描述",
     "command": "具体命令（如需要）",
     "execution_type": "auto",  // auto 或 manual
     "tips": "执行说明和注意事项"
-  },
+  }},
   "confidence": 0.8,
   "status": "continue"  // continue 或 resolved
-}"""
+}}"""
             
             prompt = f"问题描述：{problem_description}\n\n请给出下一步排查建议："
         else:
-            system_prompt = """你是一个专业的运维工程师，正在进行逐步诊断。
+            # 构建知识库增强的system prompt  
+            knowledge_text = ""
+            if knowledge_results:
+                knowledge_text = "\n\n相关知识库信息：\n"
+                for idx, result in enumerate(knowledge_results[:3]):
+                    title = result.get('metadata', {}).get('title', f'知识条目{idx+1}')
+                    content = result.get('content', '')[:500]  # 限制长度
+                    knowledge_text += f"\n{idx+1}. {title}\n{content}\n"
+            
+            system_prompt = f"""你是一个专业的运维工程师，正在进行逐步诊断。
+
+重要：如果知识库中有相关的诊断流程，请优先按照知识库中的步骤执行。{knowledge_text}
 
 根据执行结果，请给出下一步建议。回复 JSON 格式：
-{
+{{
   "analysis": "对执行结果的分析",
-  "next_step": {
+  "next_step": {{
     "description": "下一步具体操作描述",
     "command": "具体命令（如需要）",
     "execution_type": "auto",  // auto 或 manual
     "tips": "执行说明"
-  },
+  }},
   "confidence": 0.8,
   "status": "continue"  // continue 或 resolved
-}
+}}
 
 如果问题已解决，请设置 status 为 "resolved"。"""
             
@@ -523,9 +567,9 @@ class LLMService:
 _llm_service: Optional[LLMService] = None
 
 
-def get_llm_service() -> LLMService:
+def get_llm_service(use_requests: bool = True) -> LLMService:
     """获取LLM服务实例"""
     global _llm_service
     if _llm_service is None:
-        _llm_service = LLMService()
+        _llm_service = LLMService(use_requests=use_requests)
     return _llm_service

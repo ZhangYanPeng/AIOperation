@@ -538,24 +538,6 @@ JSON输出格式:
         if 'code' in result and result['code'] in [200, 0]:
             return True
         return False
-                        "model": model,
-                        "prompt": prompt,
-                        "stream": False,
-                        "options": {
-                            "temperature": 0.1,  # 低温度以提高一致性
-                            "top_p": 0.9
-                        }
-                    }
-                )
-                
-                if response.status_code == 200:
-                    data = response.json()
-                    return data.get("response", "")
-                    
-        except Exception as e:
-            print(f"Ollama调用失败: {e}")
-            
-        return ""
     
     def _extract_structured_result(
         self,

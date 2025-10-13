@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """
-增强版知识库API服务 v2
-用于处理真实的AI分析和向量化
-端口: 8003
+统一后端API服务
+用于处理完整的AI运维诊断系统功能
+端口: 8000
 特性:
+- 完整的知识库管理（上传、下载、删除、搜索）
+- 诊断会话管理和流式诊断
+- WebSocket实时通信
 - 真实的Ollama AI处理
 - SQLite持久化存储
 - 智能分块和向量化
@@ -19,12 +22,13 @@ import sqlite3
 import json
 import hashlib
 import threading
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 from contextlib import contextmanager
 
-from fastapi import FastAPI, HTTPException, File, UploadFile, Form, BackgroundTasks
+from fastapi import FastAPI, HTTPException, File, UploadFile, Form, BackgroundTasks, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse, StreamingResponse
 from pydantic import BaseModel
@@ -749,9 +753,9 @@ class VectorStore:
 
 # 创建 FastAPI 应用
 app = FastAPI(
-    title="增强版知识库API服务 v2",
-    version="2.0.0",
-    description="提供真实AI分析和向量化的知识库服务",
+    title="统一后端API服务",
+    version="3.0.0",
+    description="AI运维诊断系统统一后端服务，提供完整的知识库管理、诊断会话、流式处理等功能",
     docs_url="/docs",
     redoc_url="/redoc"
 )
@@ -793,11 +797,12 @@ async def process_document_with_ai(doc_id: str, file_path: str, metadata: Docume
 async def root():
     """根路径"""
     return {
-        "message": "增强版知识库API服务 v2",
-        "version": "2.0.0",
-        "features": ["真实Ollama AI分析", "SQLite持久化存储", "智能分块", "向量嵌入"],
+        "message": "AI运维诊断系统统一后端服务",
+        "version": "3.0.0",
+        "features": ["知识库管理", "诊断会话", "流式处理", "WebSocket通信", "Ollama AI分析", "SQLite持久化存储", "智能分块", "向量嵌入"],
         "docs": "/docs",
-        "health": "/health"
+        "health": "/health",
+        "port": 8000
     }
 
 @app.get("/health")
@@ -806,11 +811,13 @@ async def health_check():
     documents = vector_store.get_documents()
     return {
         "status": "healthy",
-        "service": "Enhanced Knowledge API v2",
-        "version": "2.0.0",
+        "service": "AI Operation System Unified Backend",
+        "version": "3.0.0",
+        "port": 8000,
         "documents_count": len(documents),
         "database": "SQLite",
         "ai_model": "qwen2:7b",
+        "features": ["knowledge", "diagnosis", "streaming", "websocket"],
         "timestamp": datetime.now().isoformat()
     }
 
@@ -1044,14 +1051,26 @@ async def get_document_preview(document_id: str):
 async def get_categories():
     """获取可用的分类列表（兼容前端）"""
     try:
+        # 返回设计规范中的4个核心知识库分类
+        standard_categories = [
+            "diagnosis_knowledge",    # 诊断知识库
+            "execution_knowledge",    # 执行知识库
+            "knowledge_management",   # 知识管理库
+            "analysis_knowledge"      # 分析知识库
+        ]
+        
+        # 也获取现有文档的分类用于统计
         documents = vector_store.get_documents()
-        categories = list(set([doc.get('category', 'general') for doc in documents]))
+        existing_categories = list(set([doc.get('category', 'general') for doc in documents]))
+        
+        print(f"📋 返回标准分类: {standard_categories}")
+        print(f"ℹ️ 现有文档分类: {existing_categories}")
         
         return {
             "code": 200,
             "message": "success",
             "data": {
-                "categories": categories
+                "categories": standard_categories
             }
         }
     except Exception as e:
@@ -1209,22 +1228,437 @@ async def get_knowledge_stats():
         print(f"❌ 获取统计信息失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+# ==================== 诊断API功能 ====================
+
+# 诊断会话存储
+diagnosis_sessions = {}
+
+class DiagnosisSessionCreate(BaseModel):
+    """诊断会话创建请求"""
+    problem_description: str
+    target_system: Optional[str] = None
+    priority: Optional[str] = "medium"
+    tags: Optional[List[str]] = []
+    initial_context: Optional[dict] = None
+
+class DiagnosisSession(BaseModel):
+    """诊断会话模型"""
+    id: str
+    problem_description: str
+    target_system: Optional[str] = None
+    priority: str = "medium"
+    tags: List[str] = []
+    status: str = "active"
+    created_at: str
+    updated_at: str
+    messages: List[Dict[str, Any]] = []
+    initial_context: Optional[dict] = None
+
+@app.post("/api/v1/diagnosis/sessions")
+async def create_diagnosis_session(request: DiagnosisSessionCreate):
+    """创建诊断会话"""
+    try:
+        session_id = str(uuid.uuid4())
+        current_time = datetime.now().isoformat() + "Z"
+        
+        session = DiagnosisSession(
+            id=session_id,
+            problem_description=request.problem_description,
+            target_system=request.target_system,
+            priority=request.priority or "medium",
+            tags=request.tags or [],
+            status="active",
+            created_at=current_time,
+            updated_at=current_time,
+            messages=[],
+            initial_context=request.initial_context
+        )
+        
+        # 存储会话
+        diagnosis_sessions[session_id] = session.dict()
+        
+        print(f"✅ 创建诊断会话: {session_id}")
+        print(f"   问题描述: {request.problem_description}")
+        
+        return session.dict()
+        
+    except Exception as e:
+        print(f"❌ 创建诊断会话失败: {e}")
+        raise HTTPException(status_code=500, detail=f"创建会话失败: {str(e)}")
+
+@app.get("/api/v1/diagnosis/sessions")
+async def get_diagnosis_sessions(
+    page: int = Query(1, ge=1, description="页码"),
+    size: int = Query(20, ge=1, le=100, description="每页大小"),
+    status: Optional[str] = Query(None, description="会话状态筛选")
+):
+    """获取诊断会话列表"""
+    try:
+        sessions = list(diagnosis_sessions.values())
+        
+        # 状态过滤
+        if status:
+            sessions = [s for s in sessions if s.get('status') == status]
+        
+        # 按创建时间排序（最新的在前）
+        sessions.sort(key=lambda x: x['created_at'], reverse=True)
+        
+        # 分页
+        start_idx = (page - 1) * size
+        end_idx = start_idx + size
+        page_sessions = sessions[start_idx:end_idx]
+        
+        return {
+            "sessions": page_sessions,
+            "total": len(sessions),
+            "page": page,
+            "size": size
+        }
+        
+    except Exception as e:
+        print(f"❌ 获取诊断会话列表失败: {e}")
+        raise HTTPException(status_code=500, detail=f"获取会话列表失败: {str(e)}")
+
+@app.get("/api/v1/diagnosis/sessions/{session_id}")
+async def get_diagnosis_session(session_id: str):
+    """获取诊断会话详情"""
+    try:
+        if session_id not in diagnosis_sessions:
+            raise HTTPException(status_code=404, detail="会话不存在")
+        
+        return diagnosis_sessions[session_id]
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ 获取诊断会话详情失败: {e}")
+        raise HTTPException(status_code=500, detail=f"获取会话详情失败: {str(e)}")
+
+@app.post("/api/v1/diagnosis/sessions/{session_id}/stream")
+async def stream_diagnosis(session_id: str, request: dict):
+    """流式诊断接口"""
+    try:
+        if session_id not in diagnosis_sessions:
+            raise HTTPException(status_code=404, detail="会话不存在")
+        
+        session = diagnosis_sessions[session_id]
+        user_message = request.get('message', '')
+        
+        # 更新会话
+        session['updated_at'] = datetime.now().isoformat() + "Z"
+        session['messages'].append({
+            "role": "user",
+            "content": user_message,
+            "timestamp": datetime.now().isoformat() + "Z"
+        })
+        
+        print(f"📝 收到用户消息: {session_id} - {user_message}")
+        
+        # 返回流式响应
+        async def generate_stream():
+            try:
+                # 1. 发送思考状态
+                yield f"data: {json.dumps({'type': 'thinking', 'status': 'analyzing', 'message': '正在分析问题...', 'progress': 10})}\n\n"
+                await asyncio.sleep(0.5)
+                
+                yield f"data: {json.dumps({'type': 'thinking', 'status': 'processing', 'message': '调用智能体处理...', 'progress': 30})}\n\n"
+                await asyncio.sleep(0.5)
+                
+                yield f"data: {json.dumps({'type': 'thinking', 'status': 'knowledge_search', 'message': '检索知识库...', 'progress': 50})}\n\n"
+                await asyncio.sleep(1)
+                
+                # 2. 生成AI诊断响应
+                ai_response = await simulate_ai_diagnosis(user_message, session)
+                
+                # 3. 流式发送token
+                for i, char in enumerate(ai_response):
+                    yield f"data: {json.dumps({'type': 'token', 'token': char, 'is_complete': False})}\n\n"
+                    await asyncio.sleep(0.02)  # 控制打字速度
+                
+                # 4. 分析是否需要后续步骤
+                next_step_analysis = await analyze_next_step(user_message, ai_response)
+                if next_step_analysis:
+                    yield f"data: {json.dumps({'type': 'next_step', 'analysis': next_step_analysis['analysis'], 'next_step': next_step_analysis['next_step'], 'confidence': next_step_analysis.get('confidence', 0.8), 'status': 'continue'})}\n\n"
+                    await asyncio.sleep(0.5)
+                
+                # 5. 发送完成信号
+                yield f"data: {json.dumps({'type': 'complete', 'message': '诊断完成', 'session_id': session_id, 'timestamp': datetime.now().isoformat()})}\n\n"
+                
+                # 6. 更新会话消息
+                session['messages'].append({
+                    "role": "assistant",
+                    "content": ai_response,
+                    "timestamp": datetime.now().isoformat() + "Z"
+                })
+                
+                print(f"🤖 AI诊断响应完成: {session_id} - {ai_response[:100]}...")
+                
+            except Exception as e:
+                print(f"❌ 流式生成失败: {e}")
+                yield f"data: {json.dumps({'type': 'error', 'message': f'诊断处理失败: {str(e)}'})}\n\n"
+        
+        return StreamingResponse(
+            generate_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                "Access-Control-Allow-Headers": "*",
+                "X-Accel-Buffering": "no"  # 禁用 Nginx 缓冲
+            }
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ 流式诊断失败: {e}")
+        raise HTTPException(status_code=500, detail=f"流式诊断失败: {str(e)}")
+
+@app.delete("/api/v1/diagnosis/sessions/{session_id}")
+async def delete_diagnosis_session(session_id: str):
+    """删除诊断会话"""
+    try:
+        if session_id not in diagnosis_sessions:
+            raise HTTPException(status_code=404, detail="会话不存在")
+        
+        del diagnosis_sessions[session_id]
+        
+        print(f"🗑️ 删除诊断会话: {session_id}")
+        
+        return {
+            "code": 200,
+            "message": "会话删除成功",
+            "data": {"session_id": session_id}
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ 删除诊断会话失败: {e}")
+        raise HTTPException(status_code=500, detail=f"删除会话失败: {str(e)}")
+
+async def analyze_next_step(user_message: str, ai_response: str) -> Optional[dict]:
+    """分析下一步操作（基于知识库）"""
+    try:
+        # 首先查询知识库获取相关诊断流程
+        vector_store = VectorStore()
+        
+        # 构建知识库查询
+        knowledge_query = f"网站访问故障 诊断流程 {user_message}"
+        knowledge_results = await vector_store.search_similar_documents(
+            query=knowledge_query,
+            max_results=3,
+            min_similarity=0.3
+        )
+        
+        print(f"🔍 知识库查询: '{knowledge_query}', 找到 {len(knowledge_results)} 个相关文档")
+        
+        # 如果找到了相关的诊断流程文档，直接使用知识库内容
+        if knowledge_results:
+            # 选择相似度最高的知识文档
+            best_result = knowledge_results[0]
+            content = best_result.get('content', '')
+            title = best_result.get('title', '')
+            similarity = best_result.get('similarity', 0)
+            
+            # 检查是否是网站诊断相关的文档
+            if '网站' in content and ('诊断' in content or '排查' in content):
+                print(f"✅ 使用知识库文档: {title} (相似度: {similarity:.3f})")
+                
+                # 直接基于知识库内容生成分析和建议
+                # 从知识库内容中提取前200字符作为分析依据
+                content_preview = content[:300] + "..." if len(content) > 300 else content
+                
+                return {
+                    "analysis": f"根据知识库《{title}》中的诊断流程，针对此类问题的处理建议如下：\n\n{content_preview}",
+                    "next_step": {
+                        "description": "请按照知识库中的流程执行第一步操作",
+                        "execution_type": "manual",
+                        "tips": f"请参考知识库《{title}》中的详细步骤，按顺序执行相应的诊断操作",
+                        "knowledge_source": title,
+                        "knowledge_content": content_preview
+                    },
+                    "confidence": min(0.95, similarity + 0.2)  # 基于相似度调整置信度
+                }
+            else:
+                # 即使不是完全匹配的文档，也基于知识库内容给出建议
+                content_preview = content[:200] + "..." if len(content) > 200 else content
+                
+                return {
+                    "analysis": f"在知识库中找到可能相关的文档《{title}》，建议参考其中的相关内容。",
+                    "next_step": {
+                        "description": "参考知识库内容进行问题分析",
+                        "execution_type": "manual",
+                        "tips": f"知识库内容摘要：{content_preview}",
+                        "knowledge_source": title
+                    },
+                    "confidence": max(0.6, similarity)
+                }
+        
+        # 如果知识库中没找到相关流程，返回通用的询问更多信息
+        print(f"⚠️ 未在知识库中找到相关诊断流程")
+        
+        return {
+            "analysis": "未在知识库中找到针对此问题的具体诊断流程，需要更多信息来确定下一步操作",
+            "next_step": {
+                "description": "请提供更详细的问题描述",
+                "execution_type": "manual",
+                "tips": "请提供具体的错误信息、网站地址、问题发生时间等详细信息，以便进行准确的诊断"
+            },
+            "confidence": 0.3
+        }
+            
+    except Exception as e:
+        print(f"⚠️ 分析下一步失败: {e}")
+        return None
+
+async def simulate_ai_diagnosis(user_message: str, session: dict) -> str:
+    """基于知识库的AI诊断（可以替换为真实的Ollama调用）"""
+    try:
+        # 首先查询知识库获取相关信息
+        vector_store = VectorStore()
+        
+        # 构建知识库查询
+        knowledge_query = f"网站访问故障 诊断 {user_message}"
+        knowledge_results = await vector_store.search_similar_documents(
+            query=knowledge_query,
+            max_results=2,
+            min_similarity=0.3
+        )
+        
+        print(f"🔍 AI诊断知识库查询: '{knowledge_query}', 找到 {len(knowledge_results)} 个相关文档")
+        
+        # 如果找到了相关的知识文档，优先使用
+        if knowledge_results:
+            for result in knowledge_results:
+                content = result.get('content', '')
+                title = result.get('title', '')
+                
+                # 检查是否包含网站诊断相关内容
+                if '网站' in content and ('诊断' in content or '排查' in content):
+                    print(f"✅ 使用知识库文档: {title}")
+                    
+                    # 提取知识库中的诊断步骤
+                    if 'DNS解析检查' in content:
+                        return f"根据知识库《{title}》中的诊断流程，对于'{user_message}'这类网站访问问题，需要按照以下步骤进行诊断：\n\n**第一步：DNS解析检查**\n\n验证域名解析是否正常工作，这是网站访问故障诊断的首要步骤。\n\n具体操作：\n1. 使用不同的DNS服务器测试域名解析\n2. 检查A记录、CNAME记录等DNS记录类型\n3. 验证解析结果的一致性和正确性\n\n请提供更多细节（如具体的错误信息），我将为您生成具体的DNS检查命令。"
+                    
+                    elif '网络连通性' in content:
+                        return f"根据知识库《{title}》的指导，对于'{user_message}'问题，建议进行网络连通性测试：\n\n**网络连通性测试**\n\n测试到目标服务器的网络连通性，确认网络路径是否畅通。\n\n具体操作：\n1. 对解析得到的IP地址进行ping测试\n2. 测试多个数据包的传输成功率\n3. 记录网络延迟时间和丢包率\n\n请确认目标网站的地址，我将为您生成ping测试命令。"
+                    
+                    else:
+                        # 使用知识库中的部分内容
+                        content_preview = content[:200] + "..." if len(content) > 200 else content
+                        return f"根据知识库《{title}》的指导：\n\n{content_preview}\n\n请提供更多细节信息，我将按照知识库中的步骤为您制定详细的诊断方案。"
+        
+        # 如果知识库中没找到相关内容，返回通用的询问更多信息的响应
+        print(f"⚠️ 未在知识库中找到相关内容")
+        
+        return f"感谢您的描述。基于'{user_message}'，我正在查询知识库中的相关诊断流程。\n\n遗憎的是，我没有在知识库中找到针对此问题的具体诊断流程。\n\n请提供更多细节信息：\n- 具体的错误信息\n- 问题发生的时间\n- 影响范围\n- 已尝试的解决方法\n\n这将帮助我为您提供更精确的诊断建议。"
+            
+    except Exception as e:
+        print(f"⚠️ AI诊断模拟失败: {e}")
+        return "抱歉，诊断过程中遇到了问题。请重新描述您的问题，我将尽力为您提供帮助。"
+
+# ==================== WebSocket功能 ====================
+
+connected_clients = set()
+
+@app.websocket("/api/v1/ws/diagnosis/{session_id}")
+async def websocket_diagnosis(websocket: WebSocket, session_id: str):
+    """WebSocket诊断连接"""
+    await websocket.accept()
+    connected_clients.add(websocket)
+    
+    try:
+        print(f"🔌 WebSocket连接建立: {session_id}")
+        
+        # 发送欢迎消息
+        await websocket.send_json({
+            "type": "connection",
+            "message": "WebSocket连接已建立",
+            "session_id": session_id,
+            "timestamp": datetime.now().isoformat() + "Z"
+        })
+        
+        while True:
+            # 接收消息
+            data = await websocket.receive_json()
+            message_type = data.get('type', 'message')
+            
+            if message_type == 'diagnosis':
+                # 处理诊断请求
+                user_message = data.get('message', '')
+                
+                # 更新会话（如果存在）
+                if session_id in diagnosis_sessions:
+                    session = diagnosis_sessions[session_id]
+                    session['updated_at'] = datetime.now().isoformat() + "Z"
+                    session['messages'].append({
+                        "role": "user",
+                        "content": user_message,
+                        "timestamp": datetime.now().isoformat() + "Z"
+                    })
+                    
+                    # 生成AI响应
+                    ai_response = await simulate_ai_diagnosis(user_message, session)
+                    
+                    session['messages'].append({
+                        "role": "assistant",
+                        "content": ai_response,
+                        "timestamp": datetime.now().isoformat() + "Z"
+                    })
+                    
+                    # 发送响应
+                    await websocket.send_json({
+                        "type": "diagnosis_response",
+                        "message": ai_response,
+                        "session_id": session_id,
+                        "timestamp": datetime.now().isoformat() + "Z"
+                    })
+                else:
+                    await websocket.send_json({
+                        "type": "error",
+                        "message": "会话不存在",
+                        "session_id": session_id
+                    })
+            elif message_type == 'ping':
+                # 心跳检测
+                await websocket.send_json({
+                    "type": "pong",
+                    "timestamp": datetime.now().isoformat() + "Z"
+                })
+                
+    except WebSocketDisconnect:
+        print(f"🔌 WebSocket连接断开: {session_id}")
+    except Exception as e:
+        print(f"❌ WebSocket错误: {e}")
+    finally:
+        connected_clients.discard(websocket)
+
 if __name__ == "__main__":
-    print("🚀 启动增强版知识库API服务 v2...")
+    print("🚀 启动AI运维诊断系统统一后端服务...")
     print("📍 访问地址:")
-    print("   - 主页: http://localhost:8003")
-    print("   - API文档: http://localhost:8003/docs")
-    print("   - 健康检查: http://localhost:8003/health")
-    print("   - 知识库上传: POST http://localhost:8003/api/v1/knowledge/documents")
-    print("\n💡 这个服务提供真实的Ollama AI分析和SQLite持久化存储")
-    print("🤖 集成Ollama qwen2:7b模型进行智能分析和向量化")
-    print("💾 使用SQLite数据库持久化存储文档和分块数据")
+    print("   - 主页: http://localhost:8000")
+    print("   - API文档: http://localhost:8000/docs")
+    print("   - 健康检查: http://localhost:8000/health")
+    print("   - 知识库管理: http://localhost:8000/api/v1/knowledge/")
+    print("   - 诊断会话: http://localhost:8000/api/v1/diagnosis/")
+    print("   - WebSocket: ws://localhost:8000/api/v1/ws/diagnosis/{session_id}")
+    print("\n💡 统一后端服务特性:")
+    print("🔹 完整的知识库管理（上传、下载、删除、搜索）")
+    print("🔹 诊断会话管理和流式诊断")
+    print("🔹 WebSocket实时通信")
+    print("🔹 真实的Ollama AI分析和SQLite持久化存储")
+    print("🔹 智能分块和向量嵌入")
+    print("🔹 状态轮询支持")
     
     try:
         uvicorn.run(
             "enhanced_api_server_v2:app",
             host="0.0.0.0",
-            port=8003,
+            port=8000,
             reload=False,
             log_level="info"
         )
