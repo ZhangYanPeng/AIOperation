@@ -69,6 +69,16 @@ class AgentCategoryService:
                     "min_score": 0.65
                 },
                 "description": "分析智能体只能访问分析知识库，专注于数据分析和性能监控"
+            },
+            AgentType.CLASSIFICATION: {
+                "allowed_categories": [KnowledgeCategory.CLASSIFICATION_KNOWLEDGE],
+                "priority_order": [KnowledgeCategory.CLASSIFICATION_KNOWLEDGE],
+                "search_restrictions": {
+                    "chunk_types": ["default_chunk"],
+                    "max_results": 10,
+                    "min_score": 0.75
+                },
+                "description": "分类智能体只能访问分类知识库，专注于问题分类和意图识别"
             }
         }
     
