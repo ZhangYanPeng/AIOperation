@@ -1,0 +1,52 @@
+version: '3.8'
+
+# 开发环境Docker编排配置
+# 仅启动必要的基础服务
+
+services:
+  # Redis 缓存
+  redis:
+    image: redis:7-alpine
+    container_name: ai_operation_redis_dev
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_dev_data:/data
+    restart: unless-stopped
+
+  # Elasticsearch 主存储
+  elasticsearch:
+    image: elasticsearch:7.17.22
+    container_name: ai_operation_elasticsearch_dev
+    environment:
+      - discovery.type=single-node
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=false
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - elasticsearch_dev_data:/usr/share/elasticsearch/data
+    restart: unless-stopped
+
+  # Ollama 大模型服务
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ai_operation_ollama_dev
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_dev_data:/root/.ollama
+    environment:
+      - OLLAMA_HOST=0.0.0.0
+    restart: unless-stopped
+
+volumes:
+  redis_dev_data:
+  elasticsearch_dev_data:
+  ollama_dev_data:
+
+networks:
+  default:
+    name: ai-operation-dev-network
