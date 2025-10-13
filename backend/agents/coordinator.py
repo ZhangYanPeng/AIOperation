@@ -10,6 +10,7 @@ from agents.diagnosis_agent import DiagnosisAgent
 from agents.knowledge_agent import KnowledgeAgent
 from agents.execution_agent import ExecutionAgent
 from agents.analysis_agent import AnalysisAgent
+from agents.classification_agent import ClassificationAgent
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -26,6 +27,10 @@ class AgentCoordinator:
     
     def _init_agents(self):
         """初始化智能体"""
+        # 分类智能体 - 第一优先级
+        classification_agent = ClassificationAgent()
+        self.agents[classification_agent.agent_id] = classification_agent
+        
         # 诊断智能体
         diagnosis_agent = DiagnosisAgent()
         self.agents[diagnosis_agent.agent_id] = diagnosis_agent
@@ -50,10 +55,22 @@ class AgentCoordinator:
     def _setup_agent_collaborations(self):
         """建立智能体间的协作关系"""
         # 获取所有智能体
+        classification_agent = self.agents.get("classification_agent")
         diagnosis_agent = self.agents.get("diagnosis_agent")
         knowledge_agent = self.agents.get("knowledge_agent")
         execution_agent = self.agents.get("execution_agent")
         analysis_agent = self.agents.get("analysis_agent")
+        
+        # 分类智能体与其他智能体建立协作关系
+        if classification_agent:
+            if diagnosis_agent:
+                classification_agent.add_collaborator(diagnosis_agent)
+            if knowledge_agent:
+                classification_agent.add_collaborator(knowledge_agent)
+            if execution_agent:
+                classification_agent.add_collaborator(execution_agent)
+            if analysis_agent:
+                classification_agent.add_collaborator(analysis_agent)
         
         if diagnosis_agent:
             # 诊断智能体与其他智能体建立协作关系
@@ -91,11 +108,40 @@ class AgentCoordinator:
         if context:
             self.session_contexts[session_id].update(context)
         
+        # 第一步：使用分类智能体分类问题
+        classification_agent = self.agents.get("classification_agent")
+        if classification_agent:
+            classification_message = AgentMessage(
+                id=f"classify_{session_id}",
+                sender="coordinator",
+                receiver="classification_agent",
+                content=user_message,
+                message_type="classification_request",
+                metadata={
+                    "session_id": session_id,
+                    "context": self.session_contexts[session_id]
+                },
+                timestamp=time.time()
+            )
+            
+            # 获取分类结果
+            classification_response = await classification_agent.process_message(classification_message)
+            classification_result = classification_response.metadata.get("classification_result", {})
+            
+            # 将分类结果保存到上下文
+            self.session_contexts[session_id]["classification_result"] = classification_result
+            
+            # 根据分类结果路由到目标智能体
+            target_agent_id = classification_result.get("suggested_agent", "diagnosis_agent")
+        else:
+            # 如果分类智能体不可用，使用默认路由
+            target_agent_id = "diagnosis_agent"
+        
         # 创建智能体消息
         agent_message = AgentMessage(
             id=f"user_msg_{session_id}",
             sender="user",
-            receiver="diagnosis_agent",  # 默认发送给诊断智能体
+            receiver=target_agent_id,
             content=user_message,
             message_type=message_type,
             metadata={
@@ -107,12 +153,12 @@ class AgentCoordinator:
         )
         
         # 路由消息到相应智能体
-        target_agent = self._route_message(agent_message)
+        target_agent = self.agents.get(target_agent_id)
         if target_agent:
             response = await target_agent.process_message(agent_message)
             return response
         else:
-            raise ValueError(f"No suitable agent found for message type: {message_type}")
+            raise ValueError(f"Target agent not found: {target_agent_id}")
     
     async def stream_process_user_message(
         self,

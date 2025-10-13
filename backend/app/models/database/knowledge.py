@@ -20,18 +20,20 @@ class DocumentType(str, enum.Enum):
 
 class AgentType(str, enum.Enum):
     """智能体类型枚举"""
-    DIAGNOSIS = "diagnosis"      # 诊断智能体
-    EXECUTION = "execution"      # 执行智能体
-    KNOWLEDGE = "knowledge"      # 知识智能体
-    ANALYSIS = "analysis"        # 分析智能体
+    DIAGNOSIS = "diagnosis"          # 诊断智能体
+    EXECUTION = "execution"          # 执行智能体
+    KNOWLEDGE = "knowledge"          # 知识智能体
+    ANALYSIS = "analysis"            # 分析智能体
+    CLASSIFICATION = "classification"  # 分类智能体
 
 
 class KnowledgeCategory(str, enum.Enum):
     """知识库分类枚举"""
-    DIAGNOSIS_KNOWLEDGE = "diagnosis_knowledge"      # 诊断知识库
-    EXECUTION_KNOWLEDGE = "execution_knowledge"      # 执行知识库
-    KNOWLEDGE_MANAGEMENT = "knowledge_management"    # 知识管理库
-    ANALYSIS_KNOWLEDGE = "analysis_knowledge"        # 分析知识库
+    DIAGNOSIS_KNOWLEDGE = "diagnosis_knowledge"          # 诊断知识库
+    EXECUTION_KNOWLEDGE = "execution_knowledge"          # 执行知识库
+    KNOWLEDGE_MANAGEMENT = "knowledge_management"        # 知识管理库
+    ANALYSIS_KNOWLEDGE = "analysis_knowledge"            # 分析知识库
+    CLASSIFICATION_KNOWLEDGE = "classification_knowledge"  # 分类知识库
 
 
 class ChunkType(str, enum.Enum):
