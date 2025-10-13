@@ -561,6 +561,140 @@ class LLMService:
                 "confidence": 0.0,
                 "status": "error"
             }
+    
+    async def classify_problem(
+        self,
+        problem_description: str,
+        model: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """问题分类
+        
+        基于知识库规则分析用户问题描述，确定诊断类型
+        """
+        if not self.provider:
+            raise RuntimeError("LLM提供者未初始化")
+            
+        system_prompt = """你是一个专业的运维诊断专家，擅长分析用户问题描述并确定正确的诊断类型。
+
+请严格按照问题类型分类规则对用户的问题进行分析。支持的诊断类型包括：
+1. website_access - 网站访问故障诊断
+2. network_connectivity - 网络连通性诊断  
+3. service_health - 服务健康检查
+4. general_diagnosis - 通用诊断
+
+分类优先级规则：
+1. 第一优先级：如果问题描述包含域名（如www.example.com）或URL → website_access
+2. 第二优先级：如果问题描述包含IP地址且不涉及网站访问 → network_connectivity
+3. 第三优先级：如果问题描述包含具体服务名称或端口号且不涉及网站访问 → service_health
+4. 默认分类：如果无法明确匹配上述类型 → general_diagnosis
+
+**重要**：如果能明确诊断类型和对应的诊断流程文档，必须在返回结果中指定knowledge_doc字段，这样可以直接使用该文档进行诊断，无需再次搜索知识库。
+
+诊断类型与知识文档映射关系：
+- website_access → web_site_diagnosis_example.md
+- network_connectivity → network_connectivity_diagnosis.md（如不存在则为null）
+- service_health → service_health_diagnosis.md（如不存在则为null）
+- general_diagnosis → 需要搜索知识库
+
+请用JSON格式返回分析结果：
+{
+    "diagnosis_type": "诊断类型",
+    "parameters": {
+        "domain": "提取的域名（如果是website_access）",
+        "target": "提取的IP或主机名（如果是network_connectivity）",
+        "service_name": "提取的服务名称（如果是service_health）",
+        "port": "提取的端口号（如果是service_health）"
+    },
+    "confidence": 0.95,
+    "reasoning": "分类理由",
+    "knowledge_doc": "诊断流程文档名称（如web_site_diagnosis_example.md），如果能明确则必须指定",
+    "knowledge_base_query": "知识库查询关键词（仅当knowledge_doc为null时使用）",
+    "expected_knowledge_docs": ["预期的知识文档名称列表"]
+}"""
+        
+        prompt = f"问题描述：{problem_description}\n\n请分析这个问题的类型并提取相关参数。"
+        
+        try:
+            result = await self.provider.generate(
+                prompt=prompt,
+                system=system_prompt,
+                model=model or ModelType.QWEN2,
+                temperature=0.1,  # 低温度确保一致性
+                max_tokens=800
+            )
+            
+            # 尝试解析 JSON 响应
+            import json
+            try:
+                parsed_result = json.loads(result)
+                
+                # 验证必需字段
+                if "diagnosis_type" not in parsed_result:
+                    raise ValueError("Missing diagnosis_type field")
+                    
+                # 设置默认参数
+                if "parameters" not in parsed_result:
+                    parsed_result["parameters"] = {}
+                    
+                if "confidence" not in parsed_result:
+                    parsed_result["confidence"] = 0.7
+                    
+                if "reasoning" not in parsed_result:
+                    parsed_result["reasoning"] = "基于问题描述的语义分析"
+                
+                # 设置知识文档和查询关键词
+                diagnosis_type = parsed_result.get("diagnosis_type", "general_diagnosis")
+                
+                # 如果未指定knowledge_doc，根据诊断类型设置默认值
+                if "knowledge_doc" not in parsed_result:
+                    if diagnosis_type == "website_access":
+                        parsed_result["knowledge_doc"] = "web_site_diagnosis_example.md"
+                    elif diagnosis_type == "network_connectivity":
+                        parsed_result["knowledge_doc"] = None  # 暂无对应文档，需要搜索
+                    elif diagnosis_type == "service_health":
+                        parsed_result["knowledge_doc"] = None  # 暂无对应文档，需要搜索
+                    else:
+                        parsed_result["knowledge_doc"] = None  # 通用诊断，需要搜索
+                
+                # 设置默认知识库查询关键词（当knowledge_doc为None时使用）
+                if "knowledge_base_query" not in parsed_result:
+                    if diagnosis_type == "website_access":
+                        parsed_result["knowledge_base_query"] = "网站访问故障 诊断流程 website_access diagnosis"
+                        parsed_result["expected_knowledge_docs"] = ["web_site_diagnosis_example.md"]
+                    elif diagnosis_type == "network_connectivity":
+                        parsed_result["knowledge_base_query"] = "网络连通性 诊断流程 network_connectivity ping"
+                        parsed_result["expected_knowledge_docs"] = ["network_connectivity_diagnosis.md"]
+                    elif diagnosis_type == "service_health":
+                        parsed_result["knowledge_base_query"] = "服务健康检查 诊断流程 service_health port"
+                        parsed_result["expected_knowledge_docs"] = ["service_health_diagnosis.md"]
+                    else:
+                        parsed_result["knowledge_base_query"] = "通用诊断 故障排查 general_diagnosis troubleshooting"
+                        parsed_result["expected_knowledge_docs"] = ["general_diagnosis.md"]
+                    
+                logger.info("Problem classification successful", 
+                           diagnosis_type=parsed_result["diagnosis_type"],
+                           confidence=parsed_result["confidence"])
+                           
+                return parsed_result
+                
+            except (json.JSONDecodeError, ValueError) as e:
+                logger.warning("Failed to parse classification result", error=str(e), result=result)
+                # 解析失败，返回通用诊断
+                return {
+                    "diagnosis_type": "general_diagnosis",
+                    "parameters": {},
+                    "confidence": 0.3,
+                    "reasoning": f"JSON解析失败，使用默认分类。原始响应：{result[:100]}"
+                }
+                
+        except Exception as e:
+            logger.error("Problem classification failed", error=str(e))
+            return {
+                "diagnosis_type": "general_diagnosis",
+                "parameters": {},
+                "confidence": 0.1,
+                "reasoning": f"分类失败：{str(e)}"
+            }
 
 
 # 全局LLM服务实例

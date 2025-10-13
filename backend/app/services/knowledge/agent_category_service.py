@@ -61,14 +61,14 @@ class AgentCategoryService:
                 "description": "知识智能体只能访问知识管理库，专注于上下文管理和知识检索"
             },
             AgentType.ANALYSIS: {
-                "allowed_categories": [KnowledgeCategory.ANALYSIS_KNOWLEDGE],
-                "priority_order": [KnowledgeCategory.ANALYSIS_KNOWLEDGE],
+                "allowed_categories": [KnowledgeCategory.ANALYSIS_KNOWLEDGE, KnowledgeCategory.CLASSIFICATION_KNOWLEDGE],
+                "priority_order": [KnowledgeCategory.CLASSIFICATION_KNOWLEDGE, KnowledgeCategory.ANALYSIS_KNOWLEDGE],
                 "search_restrictions": {
-                    "chunk_types": ["analysis_method", "best_practice"],
+                    "chunk_types": ["analysis_method", "best_practice", "classification_rule", "problem_pattern"],
                     "max_results": 30,
                     "min_score": 0.65
                 },
-                "description": "分析智能体只能访问分析知识库，专注于数据分析和性能监控"
+                "description": "分析智能体可以访问分析知识库和问题分类知识库，专注于数据分析、性能监控和问题分类"
             }
         }
     

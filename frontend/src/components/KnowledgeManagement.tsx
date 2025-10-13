@@ -69,7 +69,7 @@ const KnowledgeManagement: React.FC = () => {
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [currentDocument, setCurrentDocument] = useState<KnowledgeDocument | null>(null);
   const [uploadStatuses, setUploadStatuses] = useState<UploadStatus[]>([]);
-  const [categories, setCategories] = useState<string[]>(['diagnosis_knowledge', 'execution_knowledge', 'knowledge_management', 'analysis_knowledge']);
+  const [categories, setCategories] = useState<string[]>(['diagnosis_knowledge', 'execution_knowledge', 'knowledge_management', 'analysis_knowledge', 'classification_knowledge']);
   const [availableTags, setAvailableTags] = useState<string[]>(['linux', 'windows', 'network', 'database', 'application', 'hardware']);
   const [totalCount, setTotalCount] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
@@ -91,7 +91,7 @@ const KnowledgeManagement: React.FC = () => {
     } catch (error) {
       console.error('加载分类失败:', error);
       // 使用默认分类作为备选
-      setCategories(['diagnosis_knowledge', 'execution_knowledge', 'knowledge_management', 'analysis_knowledge']);
+      setCategories(['diagnosis_knowledge', 'execution_knowledge', 'knowledge_management', 'analysis_knowledge', 'classification_knowledge']);
     }
   };
 
@@ -426,6 +426,7 @@ const KnowledgeManagement: React.FC = () => {
       execution_knowledge: '执行知识库',
       knowledge_management: '知识管理库',
       analysis_knowledge: '分析知识库',
+      classification_knowledge: '问题分类知识库',
     };
     return categoryMap[category] || category;
   };
@@ -499,12 +500,36 @@ const KnowledgeManagement: React.FC = () => {
 
   const handleSaveEdit = async (values: any) => {
     try {
+      if (!currentDocument) {
+        message.error('没有选中的文档');
+        return;
+      }
+      
       // 调用更新API
+      await knowledgeService.updateDocument(currentDocument.id, {
+        title: values.title,
+        category: values.category,
+        tags: values.tags || []
+      });
+      
       message.success('文档信息更新成功');
       setEditModalVisible(false);
-      loadDocuments();
+      
+      // 更新本地数据，避免刷新整个列表
+      setDocuments(prev => 
+        prev.map(doc => 
+          doc.id === currentDocument.id 
+            ? { ...doc, title: values.title, category: values.category, tags: values.tags || [] }
+            : doc
+        )
+      );
+      
+      // 清除当前编辑的文档
+      setCurrentDocument(null);
+      
     } catch (error) {
-      message.error('更新文档信息失败');
+      console.error('更新文档信息失败:', error);
+      message.error('更新文档信息失败，请稍后重试');
     }
   };
 

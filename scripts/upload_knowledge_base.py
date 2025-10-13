@@ -10,58 +10,76 @@ import requests
 from pathlib import Path
 
 # 配置
-API_BASE = "http://localhost:8003"
-KNOWLEDGE_BASE_DIR = Path("/data/workspace/AIOperation/knowledge_base")
+API_BASE = "http://localhost:8000"  # 使用8000端口
+KNOWLEDGE_BASE_DIR = Path("../knowledge_base")  # 相对路径
 
 # 文档列表
 DOCUMENTS = [
     {
+        "file": KNOWLEDGE_BASE_DIR / "classification/problem_type_classification.md",
+        "title": "问题类型自动分类规则",
+        "category": "classification_knowledge",
+        "tags": ["分类", "问题类型", "自动识别", "诊断类型"]
+    },
+    {
+        "file": KNOWLEDGE_BASE_DIR / "troubleshooting/web_site_diagnosis_example.md",
+        "title": "Web网站故障排查知识库",
+        "category": "diagnosis_knowledge",
+        "tags": ["网站", "故障排查", "诊断", "web", "自动化流程"]
+    },
+    {
         "file": KNOWLEDGE_BASE_DIR / "parsing/api_parsing_dns.md",
         "title": "DNS解析结果解析指导",
-        "category": "api_parsing",
+        "category": "execution_knowledge",
         "tags": ["dns", "parsing", "api", "解析规则"]
     },
     {
         "file": KNOWLEDGE_BASE_DIR / "parsing/api_parsing_ping.md",
         "title": "Ping测试结果解析指导",
-        "category": "api_parsing",
+        "category": "execution_knowledge",
         "tags": ["ping", "parsing", "api", "连通性测试"]
     },
     {
         "file": KNOWLEDGE_BASE_DIR / "parsing/api_parsing_http.md",
         "title": "HTTP服务检查结果解析指导",
-        "category": "api_parsing",
+        "category": "execution_knowledge",
         "tags": ["http", "parsing", "api", "服务检查"]
     },
     {
         "file": KNOWLEDGE_BASE_DIR / "flows/diagnosis_flow_website.md",
         "title": "网站访问故障诊断流程",
-        "category": "diagnosis_flow",
+        "category": "diagnosis_knowledge",
         "tags": ["website", "diagnosis", "flow", "诊断流程"]
     },
     {
         "file": KNOWLEDGE_BASE_DIR / "mappings/parameter_mapping_network.md",
         "title": "网络诊断参数映射规则",
-        "category": "parameter_mapping",
+        "category": "analysis_knowledge",
         "tags": ["network", "mapping", "parameters", "参数映射"]
     },
     {
         "file": KNOWLEDGE_BASE_DIR / "context/context_management_network.md",
         "title": "网络诊断上下文管理",
-        "category": "context_management",
+        "category": "knowledge_management",
         "tags": ["network", "context", "management", "上下文管理"]
     },
     {
         "file": KNOWLEDGE_BASE_DIR / "errors/error_handling_network.md",
         "title": "网络诊断错误处理策略",
-        "category": "error_handling",
+        "category": "knowledge_management",
         "tags": ["network", "error", "handling", "错误处理"]
     },
     {
-        "file": KNOWLEDGE_BASE_DIR / "troubleshooting/web_site_diagnosis_example.md",
-        "title": "Web网站故障排查知识库",
-        "category": "troubleshooting",
-        "tags": ["website", "troubleshooting", "diagnosis", "web", "故障排查"]
+        "file": KNOWLEDGE_BASE_DIR / "troubleshooting/lan_network_troubleshooting.md",
+        "title": "局域网网络故障诊断指南",
+        "category": "diagnosis_knowledge",
+        "tags": ["局域网", "网络故障", "诊断", "troubleshooting"]
+    },
+    {
+        "file": KNOWLEDGE_BASE_DIR / "interfaces/network_management_api.md",
+        "title": "网络管理API接口文档",
+        "category": "execution_knowledge",
+        "tags": ["API", "网络管理", "接口文档", "执行"]
     }
 ]
 
@@ -104,7 +122,7 @@ def upload_document(doc_info):
             }
             
             response = requests.post(
-                f"{API_BASE}/api/v1/knowledge/documents/upload",
+                f"{API_BASE}/api/v1/knowledge/documents",
                 files=files,
                 data=data,
                 timeout=60

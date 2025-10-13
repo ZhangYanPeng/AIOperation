@@ -1,6 +1,6 @@
-from fastapi import APIRouter, UploadFile, File, Form
+from fastapi import APIRouter, UploadFile, File, Form, Body
 from fastapi.responses import JSONResponse
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 import uuid
 from datetime import datetime
 
@@ -182,6 +182,30 @@ async def search_knowledge(query: dict):
     }
 
 
+@router.put("/knowledge/documents/{document_id}")
+async def update_document(document_id: str, updates: Dict[str, Any] = Body(...)):
+    """更新文档信息"""
+    
+    # 模拟更新逻辑
+    allowed_fields = ['title', 'category', 'tags']
+    update_data = {k: v for k, v in updates.items() if k in allowed_fields}
+    
+    if not update_data:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "没有提供有效的更新字段"}
+        )
+    
+    return {
+        "document_id": document_id,
+        "updated_fields": list(update_data.keys()),
+        "status": "updated",
+        "message": "文档信息更新成功",
+        "timestamp": datetime.now().isoformat(),
+        "data": update_data
+    }
+
+
 @router.delete("/knowledge/documents/{document_id}")
 async def delete_document(document_id: str):
     """删除文档"""
@@ -201,28 +225,34 @@ async def get_categories():
     return {
         "categories": [
             {
-                "name": "troubleshooting",
-                "display_name": "故障排查",
+                "name": "diagnosis_knowledge",
+                "display_name": "诊断知识库",
                 "document_count": 25,
                 "description": "系统故障诊断和解决方案"
             },
             {
-                "name": "monitoring",
-                "display_name": "系统监控",
+                "name": "execution_knowledge",
+                "display_name": "执行知识库",
                 "document_count": 18,
-                "description": "系统监控工具和方法"
+                "description": "API执行和操作指导"
             },
             {
-                "name": "database",
-                "display_name": "数据库",
+                "name": "knowledge_management",
+                "display_name": "知识管理库",
                 "document_count": 12,
-                "description": "数据库运维和优化"
+                "description": "知识管理和组织方法"
             },
             {
-                "name": "network",
-                "display_name": "网络",
+                "name": "analysis_knowledge",
+                "display_name": "分析知识库",
                 "document_count": 8,
-                "description": "网络配置和故障排查"
+                "description": "数据分析和性能监控"
+            },
+            {
+                "name": "classification_knowledge",
+                "display_name": "问题分类知识库",
+                "document_count": 5,
+                "description": "问题类型分类和识别规则"
             }
         ]
     }

@@ -35,26 +35,26 @@ class OllamaClient:
         self.max_retries = settings.ollama.max_retries
         self.use_requests = use_requests and REQUESTS_CLIENT_AVAILABLE
         
+        # 确保始终初始化 httpx 客户端，即使在 requests 模式下也作为备用
+        self.client = httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=httpx.Timeout(
+                timeout=self.timeout,
+                read=self.read_timeout,
+                connect=self.connect_timeout
+            ),
+            limits=httpx.Limits(
+                max_connections=getattr(settings.ollama, 'max_connections', 20),
+                max_keepalive_connections=getattr(settings.ollama, 'max_keepalive_connections', 10)
+            )
+        )
+        
         if self.use_requests:
             logger.info("Using requests-based streaming client for Ollama")
             self.requests_client = None  # 延迟初始化，类型为 RequestsOllamaClient 或 None
-            self.client = None  # requests模式下不使用httpx客户端
         else:
             logger.info("Using httpx-based client for Ollama")
             self.requests_client = None
-            # HTTP客户端配置 - 优化版本，平衡性能和响应性
-            self.client = httpx.AsyncClient(
-                base_url=self.base_url,
-                timeout=httpx.Timeout(
-                    timeout=self.timeout,
-                    read=self.read_timeout,  # 优化为5分钟，平衡响应性
-                    connect=self.connect_timeout  # 优化为10秒，快速失败检测
-                ),
-                limits=httpx.Limits(
-                    max_connections=getattr(settings.ollama, 'max_connections', 20),
-                    max_keepalive_connections=getattr(settings.ollama, 'max_keepalive_connections', 10)
-                )
-            )
     
     async def __aenter__(self):
         # 连接预热，提高首次请求性能
@@ -74,7 +74,7 @@ class OllamaClient:
         """关闭客户端"""
         if self.use_requests and self.requests_client:
             await self.requests_client.close()
-        elif hasattr(self, 'client') and self.client:
+        if self.client:  # 始终关闭 httpx 客户端
             await self.client.aclose()
     
     async def health_check(self) -> bool:
@@ -82,7 +82,7 @@ class OllamaClient:
         try:
             if self.use_requests and self.requests_client:
                 return await self.requests_client.health_check()
-            elif hasattr(self, 'client') and self.client:
+            elif self.client:  # 始终优先使用 httpx 客户端作为备用
                 response = await self.client.get("/api/tags", timeout=5.0)
                 return response.status_code == 200
             else:
@@ -154,6 +154,10 @@ class OllamaClient:
             payload["system"] = system
         
         try:
+            # 确保客户端可用
+            if not self.client:
+                raise Exception(f"Ollama客户端未初始化")
+                
             response = await self.client.post("/api/generate", json=payload)
             response.raise_for_status()
             
@@ -170,11 +174,11 @@ class OllamaClient:
                     )}
                 else:
                     # 使用httpx流式响应
-                    if not hasattr(self, 'client') or not self.client:
+                    if not self.client:
                         raise Exception("httpx client not available")
-                    response = await self.client.post("/api/generate", json=payload)
-                    response.raise_for_status()
-                    return {"response": self._stream_response(response)}
+                    stream_response = await self.client.post("/api/generate", json=payload)
+                    stream_response.raise_for_status()
+                    return {"response": self._stream_response(stream_response)}
             else:
                 data = response.json()
                 return {
@@ -355,6 +359,10 @@ class OllamaClient:
         }
         
         try:
+            # 确保客户端可用
+            if not self.client:
+                raise Exception(f"Ollama客户端未初始化")
+                
             response = await self.client.post("/api/chat", json=payload)
             response.raise_for_status()
             
@@ -404,6 +412,10 @@ class OllamaClient:
         }
         
         try:
+            # 确保客户端可用
+            if not self.client:
+                raise Exception(f"Ollama客户端未初始化")
+                
             response = await self.client.post("/api/embeddings", json=payload)
             response.raise_for_status()
             data = response.json()

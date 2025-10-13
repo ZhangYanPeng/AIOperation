@@ -96,6 +96,12 @@ class KnowledgeAgent(BaseAgent):
         metadata = message.metadata
         context = metadata.get("context", {})
         
+        logger.info(
+            "📚 [知识智能体] 处理知识查询",
+            query=query[:100] if len(query) > 100 else query,
+            session_id=context.get("session_id")
+        )
+        
         # 获取向量服务
         if not self.vector_service:
             try:

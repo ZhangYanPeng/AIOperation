@@ -32,6 +32,7 @@ class KnowledgeCategory(str, enum.Enum):
     EXECUTION_KNOWLEDGE = "execution_knowledge"      # 执行知识库
     KNOWLEDGE_MANAGEMENT = "knowledge_management"    # 知识管理库
     ANALYSIS_KNOWLEDGE = "analysis_knowledge"        # 分析知识库
+    CLASSIFICATION_KNOWLEDGE = "classification_knowledge"  # 问题分类知识库
 
 
 class ChunkType(str, enum.Enum):

@@ -78,6 +78,12 @@ class DiagnosisAgent(BaseAgent):
         metadata = message.metadata
         session_id = metadata.get("session_id", "default")
         
+        logger.info(
+            "👨‍⚕️ [诊断智能体] 处理诊断请求",
+            session_id=session_id,
+            message_id=message.id
+        )
+        
         # 提取问题描述和上下文
         problem_description = metadata.get("problem_description", content)
         context = metadata.get("context", {})

@@ -16,8 +16,14 @@ export interface AppConfig {
 
 // 从环境变量获取配置，提供默认值
 const getConfig = (): AppConfig => {
+  // 开发环境使用相对路径（通过proxy代理），生产环境使用绝对路径
+  const isDevelopment = process.env.NODE_ENV === 'development';
+  
   // API服务配置
-  const apiBaseURL = process.env.REACT_APP_API_URL || 'http://localhost:8000/api/v1';
+  const apiBaseURL = isDevelopment 
+    ? '/api/v1'  // 开发环境使用相对路径，通过package.json的proxy代理到后端
+    : (process.env.REACT_APP_API_URL || 'http://localhost:8000/api/v1');
+  
   const wsBaseURL = process.env.REACT_APP_WS_URL || 'ws://localhost:8000/api/v1/ws';
   const apiTimeout = parseInt(process.env.REACT_APP_API_TIMEOUT || '300000'); // 默认5分钟
   

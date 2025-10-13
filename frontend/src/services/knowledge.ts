@@ -148,7 +148,15 @@ export const knowledgeService = {
   async getCategories(): Promise<string[]> {
     const response = await knowledgeApi.get('/knowledge/categories');
     // 兼容不同的API响应格式
-    return response.data.data?.categories || response.data.categories || [];
+    const categoriesData = response.data.data?.categories || response.data.categories || [];
+    
+    // 如果返回的是对象数组，提取name字段
+    if (Array.isArray(categoriesData) && categoriesData.length > 0 && typeof categoriesData[0] === 'object') {
+      return categoriesData.map((cat: any) => cat.name || cat.id || cat);
+    }
+    
+    // 如果返回的已经是字符串数组，直接返回
+    return Array.isArray(categoriesData) ? categoriesData : [];
   },
 
   // 获取可用的标签列表
@@ -221,6 +229,7 @@ export function getCategoryDisplayName(category: string): string {
     execution_knowledge: '执行知识库',
     knowledge_management: '知识管理库',
     analysis_knowledge: '分析知识库',
+    classification_knowledge: '问题分类知识库',
     // 保留旧的分类映射以向后兼容
     troubleshooting: '故障排查',
     configuration: '配置管理',
@@ -229,7 +238,10 @@ export function getCategoryDisplayName(category: string): string {
     performance: '性能优化',
     documentation: '文档资料',
     scripts: '脚本工具',
-    best_practices: '最佳实践'
+    best_practices: '最佳实践',
+    // 另外的兼容分类
+    interfaces: '接口文档',
+    case_studies: '案例研究'
   };
   return categoryMap[category] || category;
 }

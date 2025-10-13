@@ -137,6 +137,8 @@ class BaseAgent(ABC):
         self.role = role
         self.name = name
         self.description = description
+        self.max_concurrent_tasks = max_concurrent_tasks  # 最大并发任务数
+        self.status = AgentStatus.IDLE  # 添加状态属性
         
         # 安全初始化 LLM 服务
         try:
@@ -284,6 +286,16 @@ class BaseAgent(ABC):
         task.started_at = time.time()
         self.status = AgentStatus.PROCESSING
         
+        # 记录任务执行开始
+        logger.info(
+            "🛠️ [智能体] 开始执行任务",
+            agent_id=self.agent_id,
+            agent_name=self.name,
+            task_id=task_id,
+            task_name=task.name,
+            task_description=task.description
+        )
+        
         try:
             # 创建任务执行协程
             async_task = asyncio.create_task(self._execute_with_timeout(task))
@@ -301,8 +313,9 @@ class BaseAgent(ABC):
                 self._update_average_response_time(duration)
             
             logger.info(
-                "Agent task completed",
+                "✅ [智能体] 任务执行完成",
                 agent_id=self.agent_id,
+                agent_name=self.name,
                 task_id=task_id,
                 task_name=task.name,
                 duration=duration
@@ -554,12 +567,31 @@ class BaseAgent(ABC):
     async def _handle_message(self, message: AgentMessage) -> None:
         """处理单个消息"""
         try:
+            # 记录消息处理开始
+            logger.info(
+                "📬 [智能体] 开始处理消息",
+                agent_id=self.agent_id,
+                agent_name=self.name,
+                message_type=message.message_type,
+                sender=message.sender,
+                message_id=message.id
+            )
+            
             # 检查是否有专用处理器
             if message.message_type in self.message_handlers:
                 response = await self.message_handlers[message.message_type](message)
             else:
                 # 使用默认处理
                 response = await self.process_message(message)
+            
+            # 记录消息处理完成
+            logger.info(
+                "✅ [智能体] 消息处理完成",
+                agent_id=self.agent_id,
+                agent_name=self.name,
+                message_type=message.message_type,
+                message_id=message.id
+            )
             
             # 如果需要响应，发送响应
             if message.requires_response and response:
@@ -573,9 +605,11 @@ class BaseAgent(ABC):
                 
         except Exception as e:
             logger.error(
-                "Message handling error",
+                "❌ [智能体] 消息处理错误",
                 agent_id=self.agent_id,
+                agent_name=self.name,
                 message_id=message.id,
+                message_type=message.message_type,
                 error=str(e)
             )
     

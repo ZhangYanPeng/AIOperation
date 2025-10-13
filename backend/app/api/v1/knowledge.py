@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from app.models.database import get_session, User
 # from app.api.v1.auth import get_current_user  # 已移除认证
 from app.core.logging import get_logger
-from app.services.vector.vector_service import get_vector_service, VectorService
+from app.services.vector.vector_service import get_vector_service, EnhancedVectorService as VectorService
 from app.core.config import settings
 from app.middleware.auth import require_auth
 
@@ -58,6 +58,13 @@ class SearchResult(BaseModel):
     metadata: Dict[str, Any]
 
 
+class DocumentUpdateRequest(BaseModel):
+    """文档更新请求模型"""
+    title: Optional[str] = Field(None, description="文档标题")
+    category: Optional[str] = Field(None, description="文档分类")
+    tags: Optional[List[str]] = Field(None, description="文档标签")
+
+
 @router.post("/documents/upload", response_model=Dict[str, Any])
 async def upload_document(
     file: UploadFile = File(...),
@@ -99,7 +106,7 @@ async def upload_document(
         with open(file_path, "wb") as f:
             f.write(content)
         
-        logger.info(f"User {current_user.username} uploaded document: {file.filename}")
+        logger.info(f"Document uploaded: {file.filename}")
         
         # 上传到向量数据库
         success = await vector_service.add_document(
@@ -108,7 +115,7 @@ async def upload_document(
             filename=file.filename,
             metadata={
                 "user_id": "anonymous",
-                "username": current_user.username,
+                "username": "anonymous",
                 "description": description or "",
                 "category": category,
                 "upload_time": datetime.now().isoformat(),
@@ -240,7 +247,7 @@ async def download_document(
         if not os.path.exists(file_path):
             raise HTTPException(status_code=404, detail="源文件不存在")
         
-        logger.info(f"User {current_user.username} downloading document: {document_id}")
+        logger.info(f"Document downloaded: {document_id}")
         
         # 返回文件响应
         return FileResponse(
@@ -253,6 +260,69 @@ async def download_document(
         raise
     except Exception as e:
         logger.error(f"Failed to download document: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/documents/{document_id}", response_model=Dict[str, Any])
+async def update_document(
+    document_id: str,
+    update_data: DocumentUpdateRequest,
+    vector_service: VectorService = Depends(get_vector_service),
+    # current_user: User = Depends(get_current_user),  # 已移除认证
+    db: AsyncSession = Depends(get_session)
+):
+    """更新文档信息"""
+    try:
+        # 检查文档是否存在
+        document = await vector_service.get_document(document_id)
+        if not document:
+            raise HTTPException(status_code=404, detail="文档不存在")
+        
+        # 检查权限
+        if document.get("metadata", {}).get("user_id") != "anonymous":
+            raise HTTPException(status_code=403, detail="没有权限修改此文档")
+        
+        # 准备更新数据
+        metadata = document.get("metadata", {})
+        updated_fields = []
+        
+        if update_data.title is not None:
+            metadata["title"] = update_data.title
+            updated_fields.append("title")
+        
+        if update_data.category is not None:
+            metadata["category"] = update_data.category
+            updated_fields.append("category")
+        
+        if update_data.tags is not None:
+            metadata["tags"] = update_data.tags
+            updated_fields.append("tags")
+        
+        if not updated_fields:
+            raise HTTPException(status_code=400, detail="没有提供有效的更新字段")
+        
+        # 更新文档元数据
+        metadata["updated_at"] = datetime.now().isoformat()
+        success = await vector_service.update_document_metadata(document_id, metadata)
+        
+        if success:
+            logger.info(f"Document {document_id} updated: {updated_fields}")
+            return {
+                "code": 200,
+                "message": "文档信息更新成功",
+                "data": {
+                    "document_id": document_id,
+                    "updated_fields": updated_fields,
+                    "updated_at": metadata["updated_at"]
+                }
+            }
+        else:
+            raise HTTPException(status_code=500, detail="文档更新失败")
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update document: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -284,7 +354,7 @@ async def delete_document(
                 if os.path.exists(file_path):
                     os.remove(file_path)
             
-            logger.info(f"User {current_user.username} deleted document: {document_id}")
+            logger.info(f"Document deleted: {document_id}")
             
             return {
                 "code": 200,
@@ -354,6 +424,83 @@ async def get_knowledge_stats(
         
     except Exception as e:
         logger.error(f"Failed to get knowledge stats: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/categories", response_model=Dict[str, Any])
+async def get_knowledge_categories(
+    db: AsyncSession = Depends(get_session)
+):
+    """获取知识库分类列表"""
+    try:
+        from app.models.database.knowledge import KnowledgeCategory
+        
+        # 根据设计规范返回5个标准分类
+        categories = [
+            {
+                "name": KnowledgeCategory.DIAGNOSIS_KNOWLEDGE.value,
+                "display_name": "诊断知识库",
+                "description": "系统故障诊断相关的知识和解决方案"
+            },
+            {
+                "name": KnowledgeCategory.EXECUTION_KNOWLEDGE.value,
+                "display_name": "执行知识库",
+                "description": "API执行和操作指导相关知识"
+            },
+            {
+                "name": KnowledgeCategory.KNOWLEDGE_MANAGEMENT.value,
+                "display_name": "知识管理库",
+                "description": "知识管理和组织方法相关知识"
+            },
+            {
+                "name": KnowledgeCategory.ANALYSIS_KNOWLEDGE.value,
+                "display_name": "分析知识库",
+                "description": "数据分析和性能监控相关知识"
+            },
+            {
+                "name": KnowledgeCategory.CLASSIFICATION_KNOWLEDGE.value,
+                "display_name": "问题分类知识库",
+                "description": "问题类型分类和识别规则相关知识"
+            }
+        ]
+        
+        return {
+            "code": 200,
+            "message": "success",
+            "data": {
+                "categories": [cat["name"] for cat in categories],  # 前端只需要名称列表
+                "category_details": categories  # 详细信息供需要时使用
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to get knowledge categories: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/tags", response_model=Dict[str, Any])
+async def get_knowledge_tags(
+    db: AsyncSession = Depends(get_session)
+):
+    """获取知识库标签列表"""
+    try:
+        # 返回常用标签
+        tags = [
+            "linux", "windows", "network", "database", 
+            "application", "hardware", "api", "documentation",
+            "troubleshooting", "monitoring", "security", "performance"
+        ]
+        
+        return {
+            "code": 200,
+            "message": "success",
+            "data": {
+                "tags": tags
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to get knowledge tags: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

@@ -21,24 +21,10 @@ class Settings(BaseSettings):
     # Kafka 配置
     KAFKA_BOOTSTRAP_SERVERS: str = "localhost:9093"
     
-    # Elasticsearch 配置
+    # Elasticsearch 向量数据库配置
     ELASTICSEARCH_URL: str = "http://localhost:9200"
-    
-    # Ollama 大模型配置
-    OLLAMA_BASE_URL: str = "http://localhost:11434"
-    DEFAULT_MODEL: str = "qwen2:7b"
-    MODEL_TEMPERATURE: float = 0.7
-    MODEL_MAX_TOKENS: int = 2000
-    ENABLE_STREAMING: bool = True
-    
-    # 超时配置 - 增加超时时间以解决ReadTimeout问题
-    OLLAMA_TIMEOUT: int = 300  # 总超时时间5分钟
-    OLLAMA_READ_TIMEOUT: int = 600  # 读取超时10分钟
-    OLLAMA_CONNECT_TIMEOUT: int = 30  # 连接超时30秒
-    
-    # Chroma 向量数据库配置
-    CHROMA_HOST: str = "localhost"
-    CHROMA_PORT: int = 8001
+    ELASTICSEARCH_USERNAME: Optional[str] = None
+    ELASTICSEARCH_PASSWORD: Optional[str] = None
     
     # 安全配置
     SECRET_KEY: str = "your-secret-key-change-this-in-production"
@@ -71,11 +57,6 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
-    
-    @property
-    def CHROMA_URL(self) -> str:
-        """Chroma 完整 URL"""
-        return f"http://{self.CHROMA_HOST}:{self.CHROMA_PORT}"
     
     @property
     def max_file_size_bytes(self) -> int:

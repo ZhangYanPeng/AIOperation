@@ -8,7 +8,7 @@ require('dotenv').config();
 const proxyTarget = process.env.REACT_APP_PROXY_TARGET || 'http://localhost:8000';
 
 // 读取package.json
-const packagePath = path.join(__dirname, 'package.json');
+const packagePath = path.join(__dirname, '..', 'package.json');
 const packageJson = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
 
 // 更新proxy配置

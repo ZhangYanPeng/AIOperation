@@ -176,6 +176,27 @@ class ChromaClient:
             logger.error("Failed to get collection info", error=str(e))
             return {}
     
+    async def get_document_by_id(self, document_id: str) -> Optional[Dict[str, Any]]:
+        """根据ID获取单个文档"""
+        try:
+            results = self.collection.get(
+                ids=[document_id],
+                include=["documents", "metadatas"]
+            )
+            
+            if not results['ids'] or len(results['ids']) == 0:
+                return None
+            
+            return {
+                'id': results['ids'][0],
+                'document': results['documents'][0],
+                'metadata': results['metadatas'][0]
+            }
+            
+        except Exception as e:
+            logger.error(f"Failed to get document by id {document_id}", error=str(e))
+            return None
+    
     async def search_by_metadata(
         self,
         where: Dict[str, Any],

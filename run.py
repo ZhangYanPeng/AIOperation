@@ -91,7 +91,7 @@ def wait_for_services():
         'Redis': 'http://localhost:6379', 
         'Elasticsearch': 'http://localhost:9200',
         'Ollama': 'http://localhost:11434',
-        'Chroma': 'http://localhost:8001'
+        'Elasticsearch': 'http://localhost:9200'
     }
     
     import time

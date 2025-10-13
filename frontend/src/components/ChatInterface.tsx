@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Input, Button, Card, message, Empty, Spin, Tag, Alert } from 'antd';
-import { SendOutlined, RobotOutlined, UserOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { Input, Button, Card, message, Empty, Spin, Tag, Alert, Progress, Space, Typography } from 'antd';
+import { SendOutlined, RobotOutlined, UserOutlined, ThunderboltOutlined, SyncOutlined, CheckCircleOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import { diagnosisService, DiagnosisSession, StreamChatRequest } from '../services/diagnosis';
 
 const { TextArea } = Input;
@@ -30,6 +30,12 @@ interface Message {
   timestamp: number;
   metadata?: any;
   isStreaming?: boolean;
+  streamingState?: {
+    phase: 'thinking' | 'searching' | 'analyzing' | 'generating' | 'complete';
+    progress: number;
+    currentStep?: string;
+    details?: string;
+  };
 }
 
 interface ChatInterfaceProps {
@@ -578,6 +584,12 @@ ${JSON.stringify(executionResult, null, 2)}
   const [streamingContent, setStreamingContent] = useState<string>(''); // 流式内容
   const [streamingMessageId, setStreamingMessageId] = useState<string>(''); // 流式消息ID
   const [inputDisabled, setInputDisabled] = useState(false); // 明确的输入框禁用状态
+  const [currentStreamingState, setCurrentStreamingState] = useState<{
+    phase: 'thinking' | 'searching' | 'analyzing' | 'generating' | 'complete';
+    progress: number;
+    currentStep?: string;
+    details?: string;
+  } | null>(null); // 当前流式状态
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<any>(null); // 输入框引用
 
@@ -1005,9 +1017,12 @@ ${JSON.stringify(executionResult, null, 2)}
           const lines = chunkBuffer.split('\n');
           chunkBuffer = lines.pop() || '';
 
+          let currentEvent = '';
           for (const line of lines) {
-            // 已删除无意义的处理行日志打印
-            if (line.startsWith('data: ')) {
+            if (line.startsWith('event: ')) {
+              // 记录事件类型
+              currentEvent = line.slice(7);
+            } else if (line.startsWith('data: ')) {
               const data = line.slice(6);
               if (data === '[DONE]') {
                 console.log('🏁 收到完成信号');
@@ -1017,6 +1032,16 @@ ${JSON.stringify(executionResult, null, 2)}
 
               try {
                 const event = JSON.parse(data);
+                // 如果有事件类型，添加到事件对象中（但不覆盖已有的type）
+                if (currentEvent && !event.type) {
+                  event.type = currentEvent;
+                }
+                
+                // 如果没有type但有status字段，说明这是thinking事件
+                if (!event.type && event.status) {
+                  event.type = 'thinking';
+                }
+                
                 // 只在重要事件时输出日志
                 if (event.type === 'complete' || event.type === 'error' || event.type === 'next_step') {
                   console.log('📋 重要事件:', event.type, event);
@@ -1024,14 +1049,54 @@ ${JSON.stringify(executionResult, null, 2)}
                 
                 switch (event.type) {
                   case 'thinking':
-                    // 已删除思考状态的详细日志
-                    const thinkingText = `🤔 ${event.message || '正在思考...'}`;
+                    // 增强的思考状态显示
+                    const status = event.status;
+                    const progress = event.progress || 0;
+                    const thinkingMessage = event.message || '正在思考...';
                     
-                    setStreamingContent(thinkingText);
+                    // 根据不同状态设置处理阶段
+                    let phase: 'thinking' | 'searching' | 'analyzing' | 'generating' | 'complete' = 'thinking';
+                    let currentStep = thinkingMessage;
+                    let details = '';
+                    
+                    if (status === 'knowledge_search') {
+                      phase = 'searching';
+                      currentStep = '🔍 正在检索知识库...';
+                      details = '查找相关的诊断文档和知识';
+                    } else if (status === 'knowledge_found') {
+                      phase = 'analyzing';
+                      currentStep = '📚 知识库检索完成';
+                      details = '找到相关文档，正在分析内容';
+                    } else if (status === 'no_knowledge') {
+                      phase = 'analyzing';
+                      currentStep = '🤔 使用通用知识进行分析';
+                      details = '未找到相关知识文档，使用AI通用能力';
+                    } else if (status === 'ai_analyzing') {
+                      phase = 'generating';
+                      currentStep = '🤖 AI正在生成建议...';
+                      details = '调用大语言模型进行深度分析';
+                    } else {
+                      currentStep = `🤔 ${thinkingMessage}`;
+                    }
+                    
+                    // 更新流式状态
+                    const streamingState = {
+                      phase,
+                      progress,
+                      currentStep,
+                      details
+                    };
+                    
+                    setCurrentStreamingState(streamingState);
+                    
+                    // 构建思考阶段的显示内容
+                    const thinkingContent = `${currentStep}${details ? `\n\n📝 ${details}` : ''}`;
+                    
+                    setStreamingContent(thinkingContent);
                     setMessages(prev => 
                       prev.map(msg => 
                         msg.id === currentStreamingMessageId
-                          ? { ...msg, content: thinkingText }
+                          ? { ...msg, content: thinkingContent, streamingState }
                           : msg
                       )
                     );
@@ -1048,17 +1113,35 @@ ${JSON.stringify(executionResult, null, 2)}
                       console.log('🔄 切换到token输出阶段');
                       isThinking = false;
                       assistantContent = '';
+                      
+                      // 更新为生成阶段
+                      setCurrentStreamingState({
+                        phase: 'generating',
+                        progress: 50,
+                        currentStep: '📝 AI正在生成回答...',
+                        details: '正在逐字生成详细的诊断建议'
+                      });
                     }
                     
                     assistantContent += event.token || '';
-                    // 已删除累计内容长度的详细日志
+                    
+                    // 更新生成进度（基于token数量估算）
+                    const estimatedProgress = Math.min(50 + Math.floor(tokenCount / 10), 95);
+                    setCurrentStreamingState(prev => prev ? {
+                      ...prev,
+                      progress: estimatedProgress,
+                      details: `已生成 ${tokenCount} 个字符，继续中...`
+                    } : null);
                     
                     setStreamingContent(assistantContent);
                     setMessages(prev => {
                       const updated = prev.map(msg => {
                         if (msg.id === currentStreamingMessageId) {
-                          // 已删除更新流式消息的详细日志
-                          return { ...msg, content: assistantContent };
+                          return { 
+                            ...msg, 
+                            content: assistantContent,
+                            streamingState: currentStreamingState || undefined
+                          };
                         }
                         return msg;
                       });
@@ -1132,6 +1215,14 @@ ${JSON.stringify(executionResult, null, 2)}
                     console.log('✅ 模型输出完成，总token数:', tokenCount, '最终内容长度:', assistantContent.length);
                     streamCompleted = true;  // 设置完成标志
                     
+                    // 更新为完成状态
+                    setCurrentStreamingState({
+                      phase: 'complete',
+                      progress: 100,
+                      currentStep: '✅ 诊断完成',
+                      details: `共生成 ${tokenCount} 个字符的详细建议`
+                    });
+                    
                     // 检查是否有待执行的自动执行
                     if (pendingAutoExecution.current) {
                       console.log('🚀 发现待执行的自动执行，立即执行');
@@ -1152,7 +1243,13 @@ ${JSON.stringify(executionResult, null, 2)}
                               ...msg, 
                               isStreaming: false,
                               content: assistantContent || msg.content,
-                              metadata: executionSteps.length > 0 ? { execution_steps: executionSteps } : undefined
+                              metadata: executionSteps.length > 0 ? { execution_steps: executionSteps } : undefined,
+                              streamingState: {
+                                phase: 'complete',
+                                progress: 100,
+                                currentStep: '✅ 诊断完成',
+                                details: `共生成 ${tokenCount} 个字符的详细建议`
+                              }
                             }
                           : msg
                       )
@@ -1179,15 +1276,22 @@ ${JSON.stringify(executionResult, null, 2)}
                       // 将其视为token流数据处理
                       assistantContent += event.content;
                       setStreamingContent(assistantContent);
-                    } else {
+                    } else if (event.type) {
+                      // 只有在明确有type字段且不在已知类型中时才打印警告
                       console.warn('⚠️ 未知事件类型:', event.type, event);
                     }
+                    // 如果既没有type也没有content，静默忽略（可能是心跳或其他控制消息）
+                    break;
                 }
+                
+                // 在处理完数据后重置事件类型，准备处理下一个事件
+                currentEvent = '';
+                
               } catch (e) {
                 console.warn('⚠️ 解析流式数据失败 (实时):', e, '原始数据:', data);
               }
             } else if (line.trim()) {
-              // 已删除非数据行的详细日志
+              // 非data行，通常是event行或空行，可以忽略
             }
           }
         } catch (readError) {
@@ -1235,12 +1339,14 @@ ${JSON.stringify(executionResult, null, 2)}
       setLoading(false);  // 确保加载状态也被重置
       setStreamingContent(''); // 清空流式内容
       setStreamingMessageId(''); // 清空流式消息ID
+      setCurrentStreamingState(null); // 清空流式状态
       
       // 多次重置以确保状态更新生效
       setTimeout(() => {
         console.log('🔄 延迟重置状态确认 - 第1次');
         setStreaming(false);
         setLoading(false);
+        setCurrentStreamingState(null);
       }, 50);
       
       setTimeout(() => {
@@ -1249,12 +1355,14 @@ ${JSON.stringify(executionResult, null, 2)}
         setLoading(false);
         setStreamingContent('');
         setStreamingMessageId('');
+        setCurrentStreamingState(null);
       }, 200);
       
       setTimeout(() => {
         console.log('🔄 延迟重置状态确认 - 最终');
         setStreaming(false);
         setLoading(false);
+        setCurrentStreamingState(null);
         // 强制重新渲染
         setForceUpdate(prev => prev + 1);
       }, 500);
@@ -1268,6 +1376,7 @@ ${JSON.stringify(executionResult, null, 2)}
     setStreamingContent('');
     setStreamingMessageId('');
     setInputDisabled(false);
+    setCurrentStreamingState(null);
     
     // 立即聚焦输入框
     setTimeout(() => {
@@ -1294,17 +1403,6 @@ ${JSON.stringify(executionResult, null, 2)}
       ? streamingContent 
       : msg.content;
     
-    // 调试信息
-    if (msg.isStreaming && msg.id === streamingMessageId) {
-      console.log('🎨 渲染流式消息:', {
-        messageId: msg.id,
-        streamingMessageId,
-        content,
-        streamingContent,
-        isStreaming: msg.isStreaming
-      });
-    }
-    
     return (
       <div key={msg.id} className={`message-item ${isUser ? 'user-message' : 'assistant-message'}`}>
         <Card
@@ -1323,6 +1421,40 @@ ${JSON.stringify(executionResult, null, 2)}
               <RobotOutlined style={{ color: '#52c41a', marginTop: 2 }} />
             )}
             <div style={{ flex: 1 }}>
+              {/* 流式状态显示 */}
+              {msg.isStreaming && (msg.streamingState || currentStreamingState) && (
+                <div style={{ marginBottom: 12 }}>
+                  <Space direction="vertical" style={{ width: '100%' }} size="small">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {(msg.streamingState?.phase || currentStreamingState?.phase) !== 'complete' ? (
+                        <SyncOutlined spin style={{ color: '#1890ff' }} />
+                      ) : (
+                        <CheckCircleOutlined style={{ color: '#52c41a' }} />
+                      )}
+                      <Typography.Text strong style={{ fontSize: 12 }}>
+                        {msg.streamingState?.currentStep || currentStreamingState?.currentStep}
+                      </Typography.Text>
+                    </div>
+                    <Progress 
+                      percent={msg.streamingState?.progress || currentStreamingState?.progress || 0}
+                      size="small"
+                      strokeColor={{
+                        '0%': '#108ee9',
+                        '100%': '#87d068',
+                      }}
+                      format={(percent) => (
+                        <span style={{ fontSize: 10 }}>{percent}%</span>
+                      )}
+                    />
+                    {(msg.streamingState?.details || currentStreamingState?.details) && (
+                      <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                        {msg.streamingState?.details || currentStreamingState?.details}
+                      </Typography.Text>
+                    )}
+                  </Space>
+                </div>
+              )}
+              
               <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
                 {content}
                 {/* 为流式消息添加打字机动画 */}
