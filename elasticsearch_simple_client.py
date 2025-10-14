@@ -211,11 +211,16 @@ class SimpleElasticsearchClient:
             return False
     
     async def search_similar(self, query: str, max_results: int = 10, min_score: float = 0.0) -> List[Dict[str, Any]]:
-        """搜索相似文档"""
+        """搜索相似文档（优化版）"""
         try:
             if not self.initialized or not self.client:
                 return []
-                
+            
+            # 优化查询参数：
+            # 1. 限制size避免过多结果
+            # 2. 设置min_score提高相关性
+            # 3. 排除大字段减少传输时间
+            # 4. 设置timeout防止长时间等待
             result = await self.client.search(
                 index=self.index_name,
                 query={
@@ -225,8 +230,10 @@ class SimpleElasticsearchClient:
                         "type": "best_fields"
                     }
                 },
-                size=max_results,
-                min_score=min_score
+                size=min(max_results, 20),  # 限制最大结果数
+                min_score=max(min_score, 0.1),  # 设置最低相关性阈值
+                _source={"excludes": ["embedding_vector"]},  # 排除大字段
+                timeout="5s"  # 设置查询超时
             )
             
             documents = []
