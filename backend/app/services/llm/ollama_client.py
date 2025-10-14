@@ -197,6 +197,8 @@ class OllamaClient:
             # 提供更详细的错误信息
             if "timeout" in error_msg.lower():
                 raise Exception(f"Ollama连接失败: 请求超时，模型可能正在加载中，请稍后重试")
+            elif "502" in error_msg or "bad gateway" in error_msg.lower():
+                raise Exception(f"Ollama连接失败: 服务器网关错误(502)，可能是超时或服务重启中")
             elif "connection" in error_msg.lower():
                 raise Exception(f"Ollama连接失败: 无法连接到Ollama服务({self.base_url})")
             elif "404" in error_msg:

@@ -1,347 +1,523 @@
-# 运维智能诊断系统部署指南
+# 部署指南
 
-## 环境要求
+## 目录
+- [系统要求](#系统要求)
+- [部署方式](#部署方式)
+- [详细部署步骤](#详细部署步骤)
+- [配置说明](#配置说明)
+- [服务管理](#服务管理)
+- [数据备份与恢复](#数据备份与恢复)
+- [安全加固](#安全加固)
+- [性能优化](#性能优化)
 
-### 开发环境
-- Python 3.11+
-- Docker & Docker Compose
-- Git
+---
 
-### 生产环境
-- Ubuntu 20.04+ / CentOS 8+
-- Docker 20.10+
-- Docker Compose 2.0+
-- 最小 8GB RAM，推荐 16GB+
-- 最小 4 核 CPU，推荐 8 核+
-- 100GB+ 磁盘空间
+## 系统要求
 
-## 快速开始
+### 最小配置
 
-### 1. 克隆项目
+- **操作系统**: Linux (推荐 Ubuntu 20.04+, CentOS 8+)
+- **CPU**: 2核
+- **内存**: 4GB
+- **磁盘**: 20GB可用空间
+- **Docker**: 20.10+
+- **Docker Compose**: 1.29+
+
+### 推荐配置
+
+- **操作系统**: Linux (Ubuntu 22.04 LTS)
+- **CPU**: 4核
+- **内存**: 8GB
+- **磁盘**: 50GB SSD
+- **网络**: 10Mbps+
+
+### 生产环境配置
+
+- **CPU**: 8核+
+- **内存**: 16GB+
+- **磁盘**: 100GB+ SSD
+- **网络**: 100Mbps+
+
+---
+
+## 部署方式
+
+### 方式一：一键部署（推荐）
+
+适用于快速部署和测试环境。
+
 ```bash
-git clone https://github.com/aioperation/ai-operation.git
-cd ai-operation
+# 1. 解压部署包
+tar -xzf ai-operation-docker-package-1.0.0.tar.gz
+cd ai-operation-docker-package-1.0.0
+
+# 2. 执行一键部署
+./scripts/deploy.sh
 ```
 
-### 2. 环境配置
-```bash
-# 复制环境配置文件
-cp backend/.env.example backend/.env
+### 方式二：手动部署
 
-# 编辑配置文件（根据实际情况修改）
-vim backend/.env
+适用于需要自定义配置的场景。
+
+```bash
+# 1. 加载镜像
+docker load -i images/enhanced-api-server.tar
+docker load -i images/dependencies.tar
+
+# 2. 准备配置
+cp configs/env-templates/.env.production .env
+cp configs/docker-compose.yml .
+
+# 3. 编辑配置
+vim .env
+
+# 4. 启动服务
+docker-compose up -d
 ```
 
-### 3. 开发环境启动
+---
 
-#### 使用Docker Compose（推荐）
+## 详细部署步骤
+
+### 步骤1: 环境准备
+
+#### 1.1 安装Docker
+
 ```bash
-# 启动基础服务
-docker-compose -f docker-compose.dev.yml up -d
+# Ubuntu/Debian
+curl -fsSL https://get.docker.com | sh
+sudo usermod -aG docker $USER
 
-# 等待服务启动完成（约2-3分钟）
-docker-compose -f docker-compose.dev.yml logs -f
-
-# 安装Python依赖
-cd backend
-pip install -r requirements.txt
-
-# 启动后端服务
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+# CentOS/RHEL
+sudo yum install -y yum-utils
+sudo yum-config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+sudo yum install -y docker-ce docker-ce-cli containerd.io
+sudo systemctl start docker
+sudo systemctl enable docker
 ```
 
-#### 本地环境启动
+#### 1.2 安装Docker Compose
+
 ```bash
-# 确保PostgreSQL、Redis等服务已启动
-# 修改 .env 文件中的连接配置
-
-cd backend
-pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-### 4. 验证安装
-```bash
-# 检查服务状态
-curl http://localhost:8000/health
-
-# 检查API文档
-# 访问 http://localhost:8000/docs
-```
-
-## 生产环境部署
-
-### 1. 服务器准备
-```bash
-# 安装Docker
-curl -fsSL https://get.docker.com -o get-docker.sh
-sudo sh get-docker.sh
-
-# 安装Docker Compose
 sudo curl -L "https://github.com/docker/compose/releases/download/v2.20.0/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
 sudo chmod +x /usr/local/bin/docker-compose
+docker-compose --version
 ```
 
-### 2. 配置环境变量
-```bash
-# 创建生产环境配置
-cp backend/.env.example backend/.env.prod
+#### 1.3 配置系统参数
 
-# 修改关键配置
-vim backend/.env.prod
+```bash
+# 增加文件描述符限制
+echo "* soft nofile 65536" | sudo tee -a /etc/security/limits.conf
+echo "* hard nofile 65536" | sudo tee -a /etc/security/limits.conf
+
+# Elasticsearch要求
+echo "vm.max_map_count=262144" | sudo tee -a /etc/sysctl.conf
+sudo sysctl -p
 ```
 
-重要配置项：
+### 步骤2: 部署包准备
+
 ```bash
-# 数据库配置
-DATABASE_URL=postgresql+asyncpg://postgres:your_password@postgres:5432/ai_operation
+# 创建部署目录
+sudo mkdir -p /opt/ai-operation
+cd /opt/ai-operation
 
-# JWT密钥（必须修改）
-JWT_SECRET_KEY=your-super-secret-jwt-key-change-in-production
-
-# 调试模式（生产环境设为false）
-DEBUG=false
-
-# 日志级别
-LOG_LEVEL=INFO
-
-# API限流
-API_MAX_REQUESTS_PER_MINUTE=1000
+# 上传并解压部署包
+tar -xzf ai-operation-docker-package-1.0.0.tar.gz
+cd ai-operation-docker-package-1.0.0
 ```
 
-### 3. 启动生产服务
-```bash
-# 拉取最新镜像
-docker-compose pull
+### 步骤3: 配置修改
 
+#### 3.1 选择环境配置
+
+```bash
+# 开发环境
+cp configs/env-templates/.env.development .env
+
+# 测试环境
+cp configs/env-templates/.env.testing .env
+
+# 生产环境
+cp configs/env-templates/.env.production .env
+```
+
+#### 3.2 修改关键配置
+
+编辑 `.env` 文件：
+
+```bash
+# ⚠️ 必须修改的配置
+SECURITY_JWT_SECRET_KEY=$(openssl rand -hex 32)
+
+# Elasticsearch配置 (如使用外部ES)
+ELASTICSEARCH_URL=http://your-es-server:9200
+ELASTICSEARCH_USERNAME=elastic
+ELASTICSEARCH_PASSWORD=your_password
+
+# Redis配置 (如使用外部Redis)
+REDIS_URL=redis://:password@your-redis-server:6379/0
+
+# Ollama配置 (如使用外部Ollama)
+OLLAMA_BASE_URL=http://your-ollama-server:11434
+
+# CORS配置
+SECURITY_CORS_ORIGINS=["https://your-domain.com"]
+```
+
+### 步骤4: 启动服务
+
+#### 4.1 加载镜像
+
+```bash
+docker load -i images/enhanced-api-server.tar
+docker load -i images/dependencies.tar
+```
+
+#### 4.2 复制配置文件
+
+```bash
+cp configs/docker-compose.yml .
+mkdir -p nginx
+cp configs/services/nginx.conf nginx/
+```
+
+#### 4.3 创建必要目录
+
+```bash
+mkdir -p uploads knowledge_base logs
+chmod 755 uploads knowledge_base logs
+```
+
+#### 4.4 启动服务
+
+```bash
 # 启动所有服务
 docker-compose up -d
 
-# 查看服务状态
+# 查看启动日志
+docker-compose logs -f
+```
+
+### 步骤5: 验证部署
+
+#### 5.1 检查服务状态
+
+```bash
+# 查看容器状态
 docker-compose ps
 
-# 查看日志
-docker-compose logs -f backend
+# 所有服务应显示为 "Up" 状态
 ```
 
-### 4. 初始化数据
+#### 5.2 健康检查
+
 ```bash
-# 等待数据库启动完成
-docker-compose exec postgres pg_isready -U postgres
+# 检查API服务
+curl http://localhost:8000/health
 
-# 数据库会自动初始化，包含默认用户：
-# 管理员: admin / admin123
-# 普通用户: user / user123
+# 检查Elasticsearch
+curl http://localhost:9200/_cluster/health
+
+# 检查Redis
+docker exec -it ai_operation_redis redis-cli ping
 ```
 
-### 5. 配置反向代理（可选）
+#### 5.3 访问服务
 
-#### Nginx配置示例
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
+- **API服务**: http://your-server-ip:8000
+- **Elasticsearch**: http://your-server-ip:9200
+- **Nginx代理**: http://your-server-ip:80
 
-    location / {
-        proxy_pass http://localhost:8080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
+---
 
-    # WebSocket支持
-    location /api/v1/ws/ {
-        proxy_pass http://localhost:8080;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-```
+## 配置说明
+
+### Docker Compose配置
+
+`docker-compose.yml` 文件定义了以下服务：
+
+| 服务名称 | 端口 | 说明 |
+|---------|------|------|
+| redis | 6379 | 缓存和会话存储 |
+| elasticsearch | 9200, 9300 | 搜索引擎和主存储 |
+| ollama | 11434 | 大模型服务 |
+| enhanced_api_server | 8000 | 主API服务 |
+| nginx | 80, 443 | 反向代理 |
+
+### 环境变量配置
+
+详见 [配置参数说明](CONFIGURATION.md)
+
+---
 
 ## 服务管理
 
 ### 启动服务
+
 ```bash
+# 启动所有服务
 docker-compose up -d
+
+# 启动特定服务
+docker-compose up -d enhanced_api_server
 ```
 
 ### 停止服务
+
 ```bash
+# 停止所有服务
 docker-compose down
+
+# 停止但保留数据
+docker-compose stop
 ```
 
 ### 重启服务
+
 ```bash
+# 重启所有服务
 docker-compose restart
+
+# 重启特定服务
+docker-compose restart enhanced_api_server
 ```
 
 ### 查看日志
+
 ```bash
-# 查看所有服务日志
+# 查看所有日志
 docker-compose logs -f
 
 # 查看特定服务日志
-docker-compose logs -f backend
-docker-compose logs -f postgres
+docker-compose logs -f enhanced_api_server
+
+# 查看最近100行日志
+docker-compose logs --tail=100
 ```
 
 ### 更新服务
-```bash
-# 拉取最新代码
-git pull
 
-# 重新构建并启动
-docker-compose up -d --build
+```bash
+# 拉取新镜像
+docker load -i new-images.tar
+
+# 重新创建容器
+docker-compose up -d --force-recreate
 ```
+
+---
 
 ## 数据备份与恢复
 
-### 数据库备份
+### 备份
+
+#### 1. 备份Elasticsearch数据
+
 ```bash
-# 备份数据库
-docker-compose exec postgres pg_dump -U postgres ai_operation > backup_$(date +%Y%m%d_%H%M%S).sql
+# 创建快照仓库
+curl -X PUT "localhost:9200/_snapshot/backup_repo" -H 'Content-Type: application/json' -d'
+{
+  "type": "fs",
+  "settings": {
+    "location": "/backups/elasticsearch"
+  }
+}'
+
+# 创建快照
+curl -X PUT "localhost:9200/_snapshot/backup_repo/snapshot_$(date +%Y%m%d)?wait_for_completion=true"
 ```
 
-### 数据库恢复
+#### 2. 备份Redis数据
+
 ```bash
-# 恢复数据库
-docker-compose exec -T postgres psql -U postgres ai_operation < backup_file.sql
+docker exec ai_operation_redis redis-cli BGSAVE
+docker cp ai_operation_redis:/data/dump.rdb ./backup/redis-$(date +%Y%m%d).rdb
 ```
 
-### 卷数据备份
+#### 3. 备份文件数据
+
 ```bash
-# 备份Docker卷
-docker run --rm -v ai_operation_postgres_data:/data -v $(pwd):/backup ubuntu tar czf /backup/postgres_backup.tar.gz -C /data .
+tar -czf backup-files-$(date +%Y%m%d).tar.gz uploads knowledge_base
 ```
 
-## 监控与维护
+### 恢复
 
-### 服务健康检查
+#### 1. 恢复Elasticsearch数据
+
 ```bash
-# 检查容器状态
-docker-compose ps
-
-# 检查容器健康状态
-docker-compose exec backend curl -f http://localhost:8000/health
+curl -X POST "localhost:9200/_snapshot/backup_repo/snapshot_20240101/_restore"
 ```
 
-### 日志管理
-```bash
-# 限制日志大小
-echo '{"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"}}' | sudo tee /etc/docker/daemon.json
+#### 2. 恢复Redis数据
 
-# 重启Docker服务
-sudo systemctl restart docker
+```bash
+docker-compose stop redis
+docker cp backup/redis-20240101.rdb ai_operation_redis:/data/dump.rdb
+docker-compose start redis
 ```
 
-### 性能监控
-- 访问 http://localhost:9090 查看Prometheus监控（如果启用）
-- 使用 `docker stats` 查看资源使用情况
+#### 3. 恢复文件数据
+
+```bash
+tar -xzf backup-files-20240101.tar.gz
+```
+
+---
+
+## 安全加固
+
+### 1. 网络安全
+
+```bash
+# 配置防火墙
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw deny 9200/tcp  # 禁止外部访问Elasticsearch
+sudo ufw enable
+```
+
+### 2. SSL/TLS配置
+
+```bash
+# 生成自签名证书
+openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+  -keyout nginx/ssl/server.key \
+  -out nginx/ssl/server.crt
+
+# 更新nginx配置启用HTTPS
+```
+
+### 3. Elasticsearch安全
+
+```bash
+# 启用认证
+# 在 docker-compose.yml 中添加:
+environment:
+  - xpack.security.enabled=true
+  - ELASTIC_PASSWORD=your_strong_password
+```
+
+### 4. 定期更新
+
+```bash
+# 定期更新系统和Docker镜像
+sudo apt update && sudo apt upgrade -y
+docker-compose pull
+docker-compose up -d
+```
+
+---
+
+## 性能优化
+
+### 1. Elasticsearch优化
+
+```yaml
+# docker-compose.yml
+environment:
+  - "ES_JAVA_OPTS=-Xms2g -Xmx2g"  # 增加堆内存
+  - thread_pool.write.queue_size=1000
+```
+
+### 2. Redis优化
+
+```yaml
+# docker-compose.yml
+command: >
+  redis-server
+  --maxmemory 1gb
+  --maxmemory-policy allkeys-lru
+  --save 900 1
+  --save 300 10
+```
+
+### 3. 应用优化
+
+```bash
+# .env
+APP_WORKER_COUNT=4  # 增加工作进程
+REDIS_MAX_CONNECTIONS=50  # 增加Redis连接池
+```
+
+### 4. 系统优化
+
+```bash
+# 优化TCP参数
+echo "net.core.somaxconn=1024" | sudo tee -a /etc/sysctl.conf
+echo "net.ipv4.tcp_max_syn_backlog=2048" | sudo tee -a /etc/sysctl.conf
+sudo sysctl -p
+```
+
+---
+
+## 监控与日志
+
+### 1. 日志收集
+
+```bash
+# 配置日志轮转
+cat > /etc/logrotate.d/ai-operation <<EOF
+/opt/ai-operation/logs/*.log {
+    daily
+    rotate 7
+    compress
+    delaycompress
+    notifempty
+    create 0644 root root
+}
+EOF
+```
+
+### 2. 性能监控
+
+```bash
+# 查看容器资源使用
+docker stats
+
+# 查看Elasticsearch指标
+curl http://localhost:9200/_nodes/stats
+```
+
+---
 
 ## 故障排除
 
-### 常见问题
+详见 [故障排除指南](TROUBLESHOOTING.md)
 
-#### 1. 服务启动失败
-```bash
-# 检查端口占用
-netstat -tlnp | grep 8000
+---
 
-# 检查Docker日志
-docker-compose logs backend
+## 附录
+
+### A. 端口映射表
+
+| 服务 | 容器端口 | 主机端口 | 用途 |
+|------|---------|---------|------|
+| Redis | 6379 | 6379 | 缓存服务 |
+| Elasticsearch | 9200 | 9200 | HTTP API |
+| Elasticsearch | 9300 | 9300 | 节点通信 |
+| Ollama | 11434 | 11434 | AI服务 |
+| API Server | 8000 | 8000 | 主服务 |
+| Nginx | 80 | 80 | HTTP |
+| Nginx | 443 | 443 | HTTPS |
+
+### B. 目录结构
+
+```
+/opt/ai-operation/
+├── docker-compose.yml
+├── .env
+├── uploads/
+├── knowledge_base/
+├── logs/
+├── nginx/
+│   └── nginx.conf
+└── backups/
 ```
 
-#### 2. 数据库连接失败
-```bash
-# 检查数据库服务状态
-docker-compose exec postgres pg_isready -U postgres
+### C. 相关文档
 
-# 检查数据库日志
-docker-compose logs postgres
-```
-
-#### 3. 内存不足
-```bash
-# 检查内存使用
-free -h
-docker stats
-
-# 调整服务配置
-# 编辑 docker-compose.yml 中的内存限制
-```
-
-#### 4. 磁盘空间不足
-```bash
-# 检查磁盘使用
-df -h
-
-# 清理Docker镜像和容器
-docker system prune -a
-```
-
-### 日志查看
-```bash
-# 查看应用日志
-docker-compose logs -f backend
-
-# 查看数据库日志
-docker-compose logs -f postgres
-
-# 查看系统日志
-sudo journalctl -u docker.service -f
-```
-
-## 安全建议
-
-### 1. 修改默认密码
-- 修改数据库默认密码
-- 修改JWT密钥
-- 修改默认用户密码
-
-### 2. 网络安全
-- 配置防火墙，只开放必要端口
-- 使用HTTPS (配置SSL证书)
-- 限制数据库访问IP
-
-### 3. 数据安全
-- 定期备份数据
-- 启用数据加密
-- 监控访问日志
-
-### 4. 系统安全
-- 定期更新系统和Docker
-- 使用非root用户运行容器
-- 定期检查安全漏洞
-
-## 扩展部署
-
-### 负载均衡部署
-```bash
-# 启动多个后端实例
-docker-compose up -d --scale backend=3
-
-# 配置Nginx负载均衡
-upstream backend {
-    server localhost:8001;
-    server localhost:8002;
-    server localhost:8003;
-}
-```
-
-### 集群部署
-- 使用Docker Swarm或Kubernetes
-- 配置分布式数据库
-- 使用外部Redis集群
-- 配置Kafka集群
-
-## 支持与维护
-
-- 查看项目文档: [GitHub Wiki](https://github.com/aioperation/ai-operation/wiki)
-- 提交Issue: [GitHub Issues](https://github.com/aioperation/ai-operation/issues)
-- 技术支持: dev@aioperation.com
+- [配置参数说明](CONFIGURATION.md)
+- [故障排除指南](TROUBLESHOOTING.md)
+- [API文档](API.md)

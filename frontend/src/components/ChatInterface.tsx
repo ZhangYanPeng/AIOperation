@@ -1019,9 +1019,15 @@ ${JSON.stringify(executionResult, null, 2)}
 
           let currentEvent = '';
           for (const line of lines) {
+            // 忽略空行和注释行（心跳）
+            if (!line.trim() || line.startsWith(':')) {
+              continue;
+            }
+            
             if (line.startsWith('event: ')) {
               // 记录事件类型
-              currentEvent = line.slice(7);
+              currentEvent = line.slice(7).trim();
+              console.log('📌 收到SSE事件类型:', currentEvent);
             } else if (line.startsWith('data: ')) {
               const data = line.slice(6);
               if (data === '[DONE]') {
@@ -1042,12 +1048,100 @@ ${JSON.stringify(executionResult, null, 2)}
                   event.type = 'thinking';
                 }
                 
-                // 只在重要事件时输出日志
-                if (event.type === 'complete' || event.type === 'error' || event.type === 'next_step') {
-                  console.log('📋 重要事件:', event.type, event);
-                }
+                // 记录所有事件以便调试
+                console.log(`📦 收到事件: ${event.type || '未知'}`, event);
                 
                 switch (event.type) {
+                  case 'heartbeat':
+                    // 处理心跳事件 - 更新等待提示
+                    console.log(`💓 心跳: ${event.message}`);
+                    setStreamingContent(prev => {
+                      const baseMessage = prev.split('\n')[0]; // 保留基础消息
+                      return `${baseMessage}\n\n⏳ ${event.message}`;
+                    });
+                    setMessages(prev => 
+                      prev.map(msg => 
+                        msg.id === currentStreamingMessageId
+                          ? { ...msg, content: streamingContent }
+                          : msg
+                      )
+                    );
+                    break;
+                    
+                  case 'agent_call':
+                    // 显示智能体调用信息
+                    const agentCallMessage = `🤖 **调用智能体**: ${event.agent_name || event.agent_id}
+
+🎯 **正在执行**: ${event.action || '处理中'}
+
+${event.message || ''}`;
+                    
+                    setStreamingContent(agentCallMessage);
+                    setCurrentStreamingState({
+                      phase: 'analyzing',
+                      progress: event.progress || 30,
+                      currentStep: `🤖 ${event.agent_name}`,
+                      details: event.action || '处理中'
+                    });
+                    
+                    setMessages(prev => 
+                      prev.map(msg => 
+                        msg.id === currentStreamingMessageId
+                          ? { ...msg, content: agentCallMessage, streamingState: currentStreamingState || undefined }
+                          : msg
+                      )
+                    );
+                    break;
+                    
+                  case 'step_update':
+                    // 显示步骤更新信息
+                    const stepUpdateMessage = `✅ **${event.step}**
+
+${event.message || ''}`;
+                    
+                    setStreamingContent(stepUpdateMessage);
+                    setCurrentStreamingState({
+                      phase: 'analyzing',
+                      progress: event.progress || 50,
+                      currentStep: event.step || '处理中',
+                      details: event.message || ''
+                    });
+                    
+                    setMessages(prev => 
+                      prev.map(msg => 
+                        msg.id === currentStreamingMessageId
+                          ? { ...msg, content: stepUpdateMessage, streamingState: currentStreamingState || undefined }
+                          : msg
+                      )
+                    );
+                    break;
+                    
+                  case 'classification':
+                    // 显示问题分类结果
+                    const classificationMessage = `🎯 **问题分类完成**
+
+📊 **诊断类型**: ${event.diagnosis_type || '通用诊断'}
+🎯 **置信度**: ${((event.confidence || 0) * 100).toFixed(1)}%
+
+📝 **分析原因**: ${event.reasoning || '无'}`;
+                    
+                    setStreamingContent(classificationMessage);
+                    setCurrentStreamingState({
+                      phase: 'analyzing',
+                      progress: 35,
+                      currentStep: '🎯 问题分类完成',
+                      details: `类型: ${event.diagnosis_type}`
+                    });
+                    
+                    setMessages(prev => 
+                      prev.map(msg => 
+                        msg.id === currentStreamingMessageId
+                          ? { ...msg, content: classificationMessage, streamingState: currentStreamingState || undefined }
+                          : msg
+                      )
+                    );
+                    break;
+                  
                   case 'thinking':
                     // 增强的思考状态显示
                     const status = event.status;

@@ -227,8 +227,9 @@ class EnhancedVectorService:
             enhanced_results = []
             
             for result in es_results:
-                doc_id = result.get("document_id", "")
-                content = result.get("matched_content", "")
+                # 使用id字段，因为elasticsearch_simple_client返回的是id而不是document_id
+                doc_id = result.get("id", result.get("document_id", ""))
+                content = result.get("content", result.get("matched_content", ""))
                 metadata = {
                     "filename": result.get("filename", ""),
                     "title": result.get("title", ""),

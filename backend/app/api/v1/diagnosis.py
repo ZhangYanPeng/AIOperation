@@ -10,12 +10,12 @@ import json
 import uuid
 from datetime import datetime
 
-from app.services.diagnosis import DiagnosisService
 from app.core.logging import get_logger
 from agents.coordinator import get_agent_coordinator
 
 logger = get_logger(__name__)
 router = APIRouter()
+coordinator = get_agent_coordinator()
 
 # 请求和响应模型
 class CreateSessionRequest(BaseModel):
@@ -39,13 +39,6 @@ class SessionListResponse(BaseModel):
     total: int
     page: int
     size: int
-
-# 初始化服务
-def get_diagnosis_service():
-    return DiagnosisService()
-
-def get_coordinator():
-    return get_agent_coordinator()
 
 @router.get("/sessions", response_model=SessionListResponse)
 async def get_diagnosis_sessions(
@@ -104,6 +97,9 @@ async def stream_diagnosis_chat(session_id: str, request: StreamChatRequest):
             logger.info(f"Starting stream diagnosis for session {session_id}")
             logger.info(f"User message: {request.message}")
             
+            # 发送初始心跳
+            yield ": heartbeat\n\n"
+            
             # 使用协调器处理消息，包含问题分类步骤
             async for chunk in coordinator.stream_process_user_message(
                 session_id=session_id,
@@ -132,14 +128,17 @@ async def stream_diagnosis_chat(session_id: str, request: StreamChatRequest):
         except Exception as e:
             logger.error(f"Stream diagnosis failed: {e}")
             yield "event: error\n"
-            yield f"data: {json.dumps({'error': f'诊断处理失败: {str(e)}'}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': f'诊断处理失败: {str(e)}'}, ensure_ascii=False)}\n\n"
     
     return StreamingResponse(
         generate_stream(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",  # 禁用Nginx缓冲
+            "Content-Encoding": "none",  # 禁用内容编码
+            "Transfer-Encoding": "chunked",  # 使用分块传输
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Headers": "*",
             "Access-Control-Allow-Methods": "*"

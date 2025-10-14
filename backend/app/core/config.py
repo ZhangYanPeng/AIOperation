@@ -53,9 +53,9 @@ class OllamaSettings(BaseSettings):
     
     base_url: str = Field(default="http://localhost:11434")
     default_model: str = Field(default="qwen2:7b")
-    timeout: int = Field(default=300)  # 总超时5分钟
-    read_timeout: int = Field(default=300)  # 读取超时优化为5分钟，平衡响应性能
-    connect_timeout: int = Field(default=10)  # 连接超时优化为10秒，快速失败检测
+    timeout: int = Field(default=600)  # 总超时10分钟，解决大模型响应慢的问题
+    read_timeout: int = Field(default=600)  # 读取超时10分钟，适应qwen2:7b的47秒响应时间
+    connect_timeout: int = Field(default=30)  # 连接超时30秒，避免连接层502错误
     max_retries: int = Field(default=2)  # 减少重试次数，快速失败
     max_connections: int = Field(default=20)  # 支持更高并发
     max_keepalive_connections: int = Field(default=10)  # 减少连接建立开销
