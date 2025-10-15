@@ -412,6 +412,273 @@ class DiagnosisAgent(BaseAgent):
         )
         
         return rollback
+    
+    async def _retrieve_diagnosis_knowledge(self, problem_description: str) -> List[Dict[str, Any]]:
+        """检索诊断相关知识库"""
+        logger.info(
+            "📚 [诊断智能体] 调用知识智能体检索诊断知识",
+            caller="diagnosis_agent",
+            target="knowledge_agent",
+            query=problem_description[:100]
+        )
+        
+        try:
+            # 调用知识智能体检索相关知识
+            if "knowledge_agent" in self.collaborators:
+                knowledge_response = await self.request_collaboration(
+                    target_agent_id="knowledge_agent",
+                    task_description="检索诊断流程和接口文档",
+                    input_data={
+                        "query": problem_description,
+                        "top_k": 5
+                    }
+                )
+                
+                knowledge_results = knowledge_response.get("search_results", [])
+                logger.info(
+                    "📚 [诊断智能体] 知识库检索完成",
+                    results_count=len(knowledge_results)
+                )
+                return knowledge_results
+            else:
+                logger.warning("知识智能体不可用")
+                return []
+        except Exception as e:
+            logger.error("检索知识库失败", error=str(e))
+            return []
+    
+    async def _auto_execute_step_if_needed(
+        self, 
+        next_step_data: Dict[str, Any],
+        problem_description: str,
+        context: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        """检查步骤是否需要自动执行接口调用"""
+        next_step = next_step_data.get("next_step", {})
+        step_description = next_step.get("description", "")
+        
+        logger.info(
+            "🔍 [诊断智能体] 检查是否需要自动执行接口",
+            step_description=step_description
+        )
+        
+        # 定义需要自动调用接口的步骤模式
+        auto_execution_patterns = {
+            "域名解析": {
+                "interface_name": "DNS解析",
+                "interface_path": "/dns/resolve",
+                "knowledge_doc": "api_parsing_dns.md",
+                "param_extractor": self._extract_domain_from_description
+            },
+            "ping": {
+                "interface_name": "网络连通性测试",
+                "interface_path": "/connectivity/ping",
+                "knowledge_doc": "api_parsing_ping.md",
+                "param_extractor": self._extract_ip_from_context
+            },
+            "HTTP": {
+                "interface_name": "HTTP服务检查",
+                "interface_path": "/connectivity/http-check",
+                "knowledge_doc": "api_parsing_http.md",
+                "param_extractor": self._extract_url_from_context
+            }
+        }
+        
+        # 检查步骤描述是否匹配自动执行模式
+        for pattern, config in auto_execution_patterns.items():
+            if pattern in step_description:
+                logger.info(
+                    "✅ [诊断智能体] 识别到需要自动执行的步骤",
+                    pattern=pattern,
+                    interface_name=config["interface_name"],
+                    step_desc=step_description
+                )
+                
+                # 执行自动接口调用
+                return await self._execute_interface_automatically(
+                    pattern=pattern,
+                    config=config,
+                    problem_description=problem_description,
+                    context=context
+                )
+        
+        logger.info("ℹ️ [诊断智能体] 该步骤无需自动执行接口")
+        return None
+    
+    async def _execute_interface_automatically(
+        self,
+        pattern: str,
+        config: Dict[str, Any],
+        problem_description: str,
+        context: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """自动执行接口调用"""
+        interface_name = config["interface_name"]
+        knowledge_doc = config["knowledge_doc"]
+        param_extractor = config["param_extractor"]
+        
+        logger.info(
+            "🚀 [诊断智能体] 开始自动执行接口调用",
+            caller="diagnosis_agent",
+            target="execution_agent",
+            interface=interface_name,
+            knowledge_doc=knowledge_doc
+        )
+        
+        try:
+            # 1. 从知识库检索接口规范
+            logger.info(
+                "📚 [诊断智能体] 步骤1: 调用知识智能体检索接口规范",
+                caller="diagnosis_agent",
+                target="knowledge_agent",
+                interface_name=interface_name
+            )
+            
+            interface_spec = None
+            if "knowledge_agent" in self.collaborators:
+                interface_response = await self.request_collaboration(
+                    target_agent_id="knowledge_agent",
+                    task_description=f"查找接口文档: {interface_name}",
+                    input_data={"interface_name": interface_name}
+                )
+                interface_spec = interface_response.get("interface_spec")
+                
+                if interface_spec:
+                    logger.info(
+                        "✅ [诊断智能体] 成功检索到接口规范",
+                        interface=interface_name,
+                        has_params=bool(interface_spec.get("parameters"))
+                    )
+                else:
+                    logger.warning(
+                        "⚠️ [诊断智能体] 未找到接口规范",
+                        interface=interface_name
+                    )
+            
+            # 2. 提取参数
+            logger.info("🔧 [诊断智能体] 步骤2: 提取接口调用参数")
+            parameters = param_extractor(problem_description, context)
+            logger.info(
+                "✅ [诊断智能体] 参数提取完成",
+                parameters=parameters
+            )
+            
+            # 3. 调用执行智能体
+            logger.info(
+                "🎯 [诊断智能体] 步骤3: 调用执行智能体执行接口",
+                caller="diagnosis_agent",
+                target="execution_agent",
+                interface=interface_name,
+                parameters=parameters
+            )
+            
+            if "execution_agent" in self.collaborators:
+                execution_result = await self.request_collaboration(
+                    target_agent_id="execution_agent",
+                    task_description=f"调用接口: {interface_name}",
+                    input_data={
+                        "interface_name": interface_name,
+                        "parameters": parameters,
+                        "context": context
+                    }
+                )
+                
+                logger.info(
+                    "✅ [诊断智能体] 接口调用完成",
+                    interface=interface_name,
+                    status=execution_result.get("status"),
+                    http_status=execution_result.get("http_status")
+                )
+                
+                # 4. 返回执行结果
+                return {
+                    "type": "auto_executed",
+                    "analysis": f"已自动执行{interface_name}接口",
+                    "step": {
+                        "description": f"自动调用{interface_name}",
+                        "interface_name": interface_name,
+                        "parameters": parameters,
+                        "execution_type": "auto"
+                    },
+                    "execution_result": execution_result,
+                    "confidence": 0.9,
+                    "status": "continue",
+                    "summary": f"已自动执行{interface_name}，状态: {execution_result.get('status')}"
+                }
+            else:
+                logger.error("执行智能体不可用")
+                return None
+                
+        except Exception as e:
+            logger.error(
+                "自动执行接口失败",
+                interface=interface_name,
+                error=str(e)
+            )
+            return None
+    
+    def _extract_domain_from_description(self, problem_description: str, context: Dict[str, Any]) -> Dict[str, str]:
+        """从问题描述中提取域名"""
+        # 简单的域名提取逻辑，可以优化
+        import re
+        
+        # 尝试从问题描述中提取域名
+        domain_pattern = r'(?:www\.)?([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}'
+        matches = re.findall(domain_pattern, problem_description)
+        
+        if matches:
+            domain = matches[0] if isinstance(matches[0], str) else ''.join(matches[0])
+            logger.info(f"从问题描述中提取到域名: {domain}")
+            return {"domain": domain}
+        
+        # 如果没有找到，使用默认值
+        logger.warning("未能从问题描述中提取域名，使用示例域名")
+        return {"domain": "www.example.com"}
+    
+    def _extract_ip_from_context(self, problem_description: str, context: Dict[str, Any]) -> Dict[str, str]:
+        """从上下文中提取IP地址"""
+        # 从上一步的DNS解析结果中获取IP
+        previous_results = context.get("previous_results", {})
+        primary_ip = previous_results.get("primary_ip")
+        
+        if primary_ip:
+            logger.info(f"从上下文中提取到IP: {primary_ip}")
+            return {"target": primary_ip}
+        
+        # 尝试从问题描述中提取
+        import re
+        ip_pattern = r'\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b'
+        matches = re.findall(ip_pattern, problem_description)
+        
+        if matches:
+            logger.info(f"从问题描述中提取到IP: {matches[0]}")
+            return {"target": matches[0]}
+        
+        logger.warning("未能提取IP地址")
+        return {"target": "8.8.8.8"}  # 默认值
+    
+    def _extract_url_from_context(self, problem_description: str, context: Dict[str, Any]) -> Dict[str, str]:
+        """从上下文中提取URL"""
+        # 从上一步的结果中获取IP或域名
+        previous_results = context.get("previous_results", {})
+        target = previous_results.get("target") or previous_results.get("primary_ip")
+        
+        if target:
+            url = f"http://{target}"
+            logger.info(f"构造URL: {url}")
+            return {"url": url}
+        
+        # 尝试从问题描述中提取URL
+        import re
+        url_pattern = r'https?://[^\s]+'
+        matches = re.findall(url_pattern, problem_description)
+        
+        if matches:
+            logger.info(f"从问题描述中提取到URL: {matches[0]}")
+            return {"url": matches[0]}
+        
+        logger.warning("未能提取URL")
+        return {"url": "http://www.example.com"}
 
     async def _collaborative_diagnosis(
         self, 
@@ -424,12 +691,34 @@ class DiagnosisAgent(BaseAgent):
             # 检查是否是首次诊断
             is_initial = context.get('previous_steps') is None or len(context.get('previous_steps', [])) == 0
             
+            logger.info(
+                "🔍 [诊断智能体] 开始协作诊断",
+                session_id=session_id,
+                is_initial=is_initial,
+                problem=problem_description[:100]
+            )
+            
             if is_initial:
-                # 首次诊断，使用LLM服务生成下一步建议
+                # 首次诊断 - 先检索知识库获取诊断流程
+                knowledge_results = await self._retrieve_diagnosis_knowledge(problem_description)
+                
+                # 将知识库结果加入上下文
+                enriched_context = {"knowledge_base_results": knowledge_results}
+                
+                # 使用LLM服务生成下一步建议
                 next_step_data = await self.llm_service.generate_next_step(
                     problem_description=problem_description,
-                    context=None  # 首次诊断不需要上下文
+                    context=enriched_context
                 )
+                
+                # 检查是否需要自动调用接口
+                auto_execution_result = await self._auto_execute_step_if_needed(
+                    next_step_data, problem_description, context
+                )
+                
+                if auto_execution_result:
+                    # 如果已自动执行，返回执行结果
+                    return auto_execution_result
                 
                 return {
                     "type": "next_step",
@@ -441,10 +730,22 @@ class DiagnosisAgent(BaseAgent):
                 }
             else:
                 # 后续诊断，基于上一步的执行结果
+                # 检索相关知识库
+                knowledge_results = await self._retrieve_diagnosis_knowledge(problem_description)
+                context["knowledge_base_results"] = knowledge_results
+                
                 next_step_data = await self.llm_service.generate_next_step(
                     problem_description=problem_description,
                     context=context
                 )
+                
+                # 检查是否需要自动调用接口
+                auto_execution_result = await self._auto_execute_step_if_needed(
+                    next_step_data, problem_description, context
+                )
+                
+                if auto_execution_result:
+                    return auto_execution_result
                 
                 return {
                     "type": "next_step",

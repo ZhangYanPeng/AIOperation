@@ -14,15 +14,25 @@ from datetime import datetime
 from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.feature_extraction.text import TfidfVectorizer
 
-# 使用SimpleElasticsearchClient（统一客户端）
-import sys
-sys.path.append('.')
-from elasticsearch_simple_client import get_elasticsearch_client
-ES_CLIENT_TYPE = "simple"
-
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
+
+# 使用SimpleElasticsearchClient（统一客户端）
+import sys
+import os
+# 添加项目根目录到Python路径
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../../'))
+sys.path.insert(0, project_root)
+try:
+    from elasticsearch_simple_client import get_elasticsearch_client
+    ES_CLIENT_TYPE = "simple"
+except Exception as e:
+    # 如果导入失败，使用mock客户端
+    print(f"无法导入elasticsearch_simple_client: {e}，使用mock客户端")
+    async def get_elasticsearch_client():
+        return None
+    ES_CLIENT_TYPE = "mock"
 
 
 class SimilarityMetric(str, Enum):

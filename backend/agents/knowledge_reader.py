@@ -143,8 +143,14 @@ class KnowledgeDocumentReader:
     "analysis": "对诊断流程的整体分析说明，包括当前要诊断的对象和第一步的目的",
     "step": {
         "description": "第一步的简短描述",
-        "command": "API调用的JSON字符串，格式如：{\\"method\\": \\"POST\\", \\"endpoint\\": \\"/dns/resolve\\", \\"payload\\": {...}}",
         "execution_type": "auto或manual",
+        "api_call": {
+            "method": "请求方法（如POST/GET等）",
+            "endpoint": "API端点路径",
+            "payload": {
+                "参数名": "${占位符}"  // 保留占位符，不要替换为实际值
+            }
+        },
         "tips": "执行提示和说明",
         "step_info": {
             "step_number": 1,
@@ -156,31 +162,63 @@ class KnowledgeDocumentReader:
     "confidence": 0.95
 }
 
-注意：
-1. command字段中的JSON需要转义引号
-2. 参数占位符用实际值替换
-3. analysis要简洁明了，包含📚 emoji
-4. tips要详细说明这一步的作用和重要性
+‼️ 极其重要的注意事项：
+1. api_call字段必须是对象，而不是字符串
+2. 参数在payload字段中，不是parameters字段
+3. **❗ 必须完全按照知识库文档中的API调用示例提取**，不要修改或编造
+4. **❗ endpoint必须完全复制知识库中的值**，一个字符都不能改！
+5. **❗ method必须完全复制知识库中的值**，一个字符都不能改！
+6. **保留所有参数占位符**（如${domain}、${target}、${ip}等），不要替换为实际值
+7. analysis要简洁明了，包含📚 emoji
+8. tips要详细说明这一步的作用和重要性
+9. execution_type必须是auto（自动执行）或manual（手动执行）
+10. **❗ 如果知识库中的API调用示例是JSON块，必须完全复制里面的所有字段！**
+
+⚠️ 禁止行为：
+- 编造不存在的endpoint路径
+- 修改知识库中定义的API路径
+- 添加知识库中没有的参数
+- 删除知识库中定义的参数
 """
             
             user_prompt = f"""# 知识库文档
 文档名称：{knowledge_doc}
 
-文档内容：
-{knowledge_content[:3000]}  # 只取前3000字符避免过长
+文档内容（摘要）：
+{knowledge_content[:1500]}  # 只取前1500字符，减少LLM处理时间
 
 # 问题分类信息
 诊断类型：{diagnosis_type}
 提取的参数：{json.dumps(parameters, ensure_ascii=False)}
 
-请从上述知识库文档中提取第一步诊断步骤的详细信息，并以JSON格式输出。"""
+请从上述知识库文档中提取第一步诊断步骤的详细信息，并以JSON格式输出。
+
+❗ 特别注意：API调用中的 method 和 endpoint 必须完全复制文档中的JSON块，一个字符都不能改！"""
             
-            # 调用LLM
+            # 记录提示词内容，便于调试
+            logger.info(
+                "📝 [LLM提示词] 即将发送给LLM的知识库内容",
+                knowledge_doc=knowledge_doc,
+                content_preview=knowledge_content[:500]
+            )
+            
+            # 调用LLM（不设置超时，耐心等待模型处理）
+            import asyncio
+            
+            logger.info(
+                "Calling LLM to extract first step",
+                knowledge_doc=knowledge_doc,
+                timeout="无限制（等待模型完成）",
+                content_length=len(knowledge_content[:1500]),
+                note="首次调用可能需要较长时间加载模型，请耐心等待"
+            )
+            
+            # 不使用asyncio.wait_for，让模型慢慢处理
             response = await llm_provider.generate(
                 prompt=user_prompt,
                 system=system_prompt,
                 temperature=0.1,
-                max_tokens=1000
+                max_tokens=800  # 减少生成token数，加快响应
             )
             
             # 解析JSON响应

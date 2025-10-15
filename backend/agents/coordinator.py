@@ -31,19 +31,18 @@ class AgentCoordinator:
         print(f"✅ ===== 智能体协调器初始化完成，共 {len(self.agents)} 个智能体 =====")
         print()
     
-    async def _call_agent_with_heartbeat(
+    async def _call_agent_with_streaming_heartbeat(
         self,
         agent,
         message,
         heartbeat_interval: float = 2.0,
         heartbeat_message: str = "正在处理..."
-    ):
+    ) -> AsyncGenerator:
         """
-        调用智能体并在等待期间发送心跳
-        返回: (response, heartbeat_events)
+        调用智能体并实时发送心跳
+        这是一个生成器，会 yield 心跳事件和最终响应
         """
         task = asyncio.create_task(agent.process_message(message))
-        heartbeat_events = []
         heartbeat_count = 0
         
         while not task.done():
@@ -52,17 +51,17 @@ class AgentCoordinator:
                 await asyncio.wait_for(asyncio.shield(task), timeout=heartbeat_interval)
                 break
             except asyncio.TimeoutError:
-                # 超时后记录心跳事件
+                # 超时后实时发送心跳事件
                 heartbeat_count += 1
-                heartbeat_events.append({
+                yield {
                     "type": "heartbeat",
                     "message": f"{heartbeat_message} ({heartbeat_count * heartbeat_interval:.0f}s)",
                     "elapsed": heartbeat_count * heartbeat_interval
-                })
+                }
         
-        # 返回任务结果和心跳事件
+        # 返回任务结果
         response = await task
-        return response, heartbeat_events
+        yield {"_response": response}  # 特殊标记，表示这是最终响应
     
     def _init_agents(self):
         """初始化智能体"""
@@ -205,6 +204,37 @@ class AgentCoordinator:
             message_type=message_type,
             message_preview=user_message[:50] if len(user_message) > 50 else user_message
         )
+        
+        # 检查是否是执行结果反馈
+        if message_type == "execution_result":
+            logger.info(
+                "📊 [工作流] 检测到执行结果反馈,调用process_execution_feedback",
+                session_id=session_id
+            )
+            
+            # 从上下文中提取执行结果
+            execution_result = context.get("execution_data") if context else None
+            
+            if not execution_result:
+                # 如果上下文中没有,尝试从消息内容中解析
+                logger.warning("⚠️ [工作流] 上下文中未找到execution_data,尝试从消息解析")
+                # 构造一个简单的执行结果
+                execution_result = {
+                    "step": "unknown",
+                    "status": "success",
+                    "result": {},
+                    "feedback_message": user_message
+                }
+            
+            # 调用执行反馈处理方法
+            async for event in self.process_execution_feedback(
+                session_id=session_id,
+                execution_result=execution_result
+            ):
+                yield event
+            
+            return  # 执行反馈处理完成,直接返回
+        
         # 发送思考状态
         yield {
             "type": "thinking",
@@ -286,17 +316,29 @@ class AgentCoordinator:
                     "progress": 28
                 }
                 
-                # 调用分析智能体（带心跳）
-                classification_response, heartbeats = await self._call_agent_with_heartbeat(
+                # 调用分析智能体（带实时流式心跳）
+                classification_response = None
+                async for event in self._call_agent_with_streaming_heartbeat(
                     analysis_agent,
                     classification_message,
                     heartbeat_interval=2.0,
                     heartbeat_message="正在等待AI分类结果"
-                )
+                ):
+                    if "_response" in event:
+                        # 这是最终响应
+                        classification_response = event["_response"]
+                    else:
+                        # 这是心跳事件，实时yield
+                        yield event
                 
-                # 发送所有的心跳事件
-                for hb in heartbeats:
-                    yield hb
+                # 调试：检查分类响应
+                logger.info(
+                    "🔍 [协调器] 分类智能体响应详情",
+                    has_response=classification_response is not None,
+                    has_metadata=classification_response.metadata is not None if classification_response else False,
+                    metadata_keys=list(classification_response.metadata.keys()) if classification_response and classification_response.metadata else [],
+                    session_id=session_id
+                )
                 
                 # 智能体调用完成后，立即yield状态更新
                 yield {
@@ -305,8 +347,17 @@ class AgentCoordinator:
                     "message": "问题分类结果已返回，正在处理...",
                     "progress": 33
                 }
+                
                 if classification_response and classification_response.metadata:
                     classification_result = classification_response.metadata.get("classification_result")
+                    
+                    # 调试：检查分类结果
+                    logger.info(
+                        "🔍 [协调器] 分类结果详情",
+                        has_classification_result=classification_result is not None,
+                        classification_result=classification_result,
+                        session_id=session_id
+                    )
                     
                     if classification_result:  # 添加空值检查
                         # 更新会话上下文，保存分类结果
@@ -316,20 +367,30 @@ class AgentCoordinator:
                                    confidence=classification_result.get("confidence", 0.0))
                         
                         # 推送分类结果状态
-                        yield {
+                        step_update_event = {
                             "type": "step_update",
                             "step": "问题分类完成",
                             "message": f"问题已分类为：{classification_result.get('diagnosis_type')}",
                             "progress": 35
                         }
+                        logger.info(f"📤 [协调器] 准备发送 step_update 事件: {step_update_event}")
+                        yield step_update_event
                         
-                        yield {
+                        classification_event = {
                             "type": "classification",
                             "diagnosis_type": classification_result.get("diagnosis_type"),
                             "parameters": classification_result.get("parameters", {}),
                             "confidence": classification_result.get("confidence", 0.0),
                             "reasoning": classification_result.get("reasoning", "")
                         }
+                        logger.info(f"📤 [协调器] 准备发送 classification 事件: {classification_event}")
+                        yield classification_event
+                        logger.info("✅ [协调器] classification 事件已 yield")
+                    else:
+                        logger.warning(
+                            "⚠️ [协调器] 分类结果为空",
+                            session_id=session_id
+                        )
                     
             except Exception as e:
                 logger.error(f"Problem classification failed: {e}")
@@ -499,17 +560,20 @@ class AgentCoordinator:
                             session_id=session_id
                         )
                         
-                        # 调用知识智能体（带心跳）
-                        knowledge_response, heartbeats = await self._call_agent_with_heartbeat(
+                        # 调用知识智能体（带实时流式心跳）
+                        knowledge_response = None
+                        async for event in self._call_agent_with_streaming_heartbeat(
                             knowledge_agent,
                             knowledge_message,
                             heartbeat_interval=2.0,
                             heartbeat_message="正在查询知识库"
-                        )
-                        
-                        # 发送所有的心跳事件
-                        for hb in heartbeats:
-                            yield hb
+                        ):
+                            if "_response" in event:
+                                # 这是最终响应
+                                knowledge_response = event["_response"]
+                            else:
+                                # 这是心跳事件，实时yield
+                                yield event
                         if knowledge_response and knowledge_response.metadata:
                             knowledge_results = knowledge_response.metadata.get("search_results", [])
                             
@@ -592,56 +656,133 @@ class AgentCoordinator:
                         )
                         
                         if not first_step:
-                            logger.warning(
-                                "⚠️ [工作流] 无法从知识文档提取第一步",
+                            logger.error(
+                                "❌ [工作流] LLM提取第一步失败（可能是模型未预热或超时）",
                                 knowledge_doc=title,
                                 session_id=session_id
                             )
-                            title = None
-                        else:
-                            # 推送步骤提取成功的状态
+                            # 返回错误，不使用硬编码降级
                             yield {
-                                "type": "step_update",
-                                "step": "生成诊断建议",
-                                "message": "已成功提取诊断步骤，正在生成建议...",
-                                "progress": 70
+                                "type": "error",
+                                "message": "LLM服务超时，请确保Ollama服务正常运行并已预热模型（执行: ollama run qwen2:7b）"
                             }
+                            return
+                        
+                        # 🔑 关键修复：对提取出的步骤进行参数映射
+                        step_data = first_step.get("step", {})
+                        api_call = step_data.get("api_call")
+                        
+                        if api_call:
+                            logger.info(
+                                "🔄 [工作流] 开始应用参数映射",
+                                original_api_call=api_call,
+                                parameters=classification.get("parameters", {})
+                            )
                             
-                            # 找到了网站诊断流程文档，基于此文档执行结构化诊断
-                            yield {
-                                "type": "thinking",
-                                "status": "knowledge_found",
-                                "message": f"已找到网站访问故障诊断流程文档：{title}",
-                                "progress": 75
+                            # 应用知识库驱动的参数映射
+                            mapped_api_call = await self._apply_parameter_mapping_from_knowledge(
+                                api_call=api_call,
+                                context=self.session_contexts[session_id],
+                                parameters=classification.get("parameters", {}),
+                                previous_results=[]
+                            )
+                            
+                            # 更新 step_data 中的 api_call
+                            step_data["api_call"] = mapped_api_call
+                            first_step["step"] = step_data
+                            
+                            logger.info(
+                                "✅ [工作流] 参数映射完成",
+                                mapped_api_call=mapped_api_call
+                            )
+                        
+                        logger.info(
+                            "📦 [工作流] 即将发送 step_update 事件",
+                            step="生成诊断建议"
+                        )
+                        
+                        # 推送步骤提取成功的状态
+                        yield {
+                            "type": "step_update",
+                            "step": "生成诊断建议",
+                            "message": "已成功提取诊断步骤，正在生成建议...",
+                            "progress": 70
+                        }
+                        
+                        logger.info(
+                            "📦 [工作流] 即将发送 thinking 事件",
+                            status="knowledge_found"
+                        )
+                        
+                        # 找到了网站诊断流程文档，基于此文档执行结构化诊断
+                        yield {
+                            "type": "thinking",
+                            "status": "knowledge_found",
+                            "message": f"已找到网站访问故障诊断流程文档：{title}",
+                            "progress": 75
+                        }
+                        
+                        logger.info(
+                            "📦 [工作流] 准备发送 next_step 事件",
+                            first_step_preview=str(first_step)[:200]
+                        )
+                        
+                        # 发送基于知识库的第一步建议
+                        # 修正：统一使用next_step字段名，并将command转换为api_call对象
+                        step_data = first_step.get("step", {})
+                        
+                        logger.info(
+                            "📝 [工作流] 提取 step_data",
+                            step_data_preview=str(step_data)[:200]
+                        )
+                        
+                        # 如果command是JSON字符串，解析为api_call对象
+                        if "command" in step_data and isinstance(step_data["command"], str):
+                            try:
+                                import json
+                                api_call = json.loads(step_data["command"])
+                                step_data["api_call"] = api_call
+                                logger.info("🔄 [工作流] 已将 command 转换为 api_call")
+                            except:
+                                pass  # 如果解析失败，保持原样
+                        
+                        logger.info(
+                            "🚀 [工作流] 即将发送 next_step 事件",
+                            analysis=first_step.get("analysis", "")[:100],
+                            step_description=step_data.get("description", ""),
+                            has_api_call=bool(step_data.get("api_call"))
+                        )
+                        
+                        yield {
+                            "type": "next_step",
+                            "analysis": first_step.get("analysis", ""),
+                            "next_step": step_data,  # 修正：使用next_step而不是step
+                            "confidence": first_step.get("confidence", 0.95),
+                            "status": "continue",
+                            "knowledge_driven": True,
+                            "session_context": {
+                                "step_count": 1,
+                                "original_problem": problem_description,
+                                "classification": classification
                             }
-                            
-                            # 发送基于知识库的第一步建议
-                            yield {
-                                "type": "next_step",
-                                "analysis": first_step.get("analysis", ""),
-                                "step": first_step.get("step", {}),
-                                "confidence": first_step.get("confidence", 0.95),
-                                "status": "continue",
-                                "knowledge_driven": True,
-                                "session_context": {
-                                    "step_count": 1,
-                                    "original_problem": problem_description,
-                                    "classification": classification
-                                }
-                            }
-                            
-                            yield {
-                                "type": "complete",
-                                "session_id": session_id,
-                                "message": "基于知识库的网站访问故障诊断流程已启动"
-                            }
-                            
-                            # 更新会话上下文
-                            self.session_contexts[session_id]["step_count"] = 1
-                            self.session_contexts[session_id]["diagnosis_flow"] = "website_access"
-                            self.session_contexts[session_id]["knowledge_doc"] = title
-                            
-                            return  # 基于知识库的流程已完成，直接返回
+                        }
+                        
+                        logger.info("✅ [工作流] next_step 事件已发送")
+                        
+                        yield {
+                            "type": "complete",
+                            "session_id": session_id,
+                            "message": "基于知识库的网站访问故障诊断流程已启动"
+                        }
+                        
+                        logger.info("🏁 [工作流] complete 事件已发送")
+                        
+                        # 更新会话上下文
+                        self.session_contexts[session_id]["step_count"] = 1
+                        self.session_contexts[session_id]["diagnosis_flow"] = "website_access"
+                        self.session_contexts[session_id]["knowledge_doc"] = title
+                        
+                        return  # 基于知识库的流程已完成，直接返回
             
             # 如果没有找到相关的知识库文档，降级到通用诊断流程
             logger.warning(
@@ -681,10 +822,11 @@ class AgentCoordinator:
             }
             
             # 发送下一步建议
+            # 修正：统一使用next_step字段名
             yield {
                 "type": "next_step",
                 "analysis": next_step_data.get("analysis", ""),
-                "step": next_step_data.get("next_step", {}),
+                "next_step": next_step_data.get("next_step", {}),  # 修正：使用next_step而不是step
                 "confidence": next_step_data.get("confidence", 0.8),
                 "status": next_step_data.get("status", "continue"),
                 "session_context": {
@@ -715,7 +857,7 @@ class AgentCoordinator:
         session_id: str,
         execution_result: Dict[str, Any]
     ) -> AsyncGenerator[Dict[str, Any], None]:
-        """处理执行反馈并生成下一步"""
+        """处理执行反馈并生成下一步 - 基于知识库驱动"""
         yield {
             "type": "thinking",
             "status": "processing_feedback",
@@ -732,7 +874,18 @@ class AgentCoordinator:
             return
             
         # 记录执行结果
+        if "execution_results" not in self.session_contexts[session_id]:
+            self.session_contexts[session_id]["execution_results"] = []
+        
+        self.session_contexts[session_id]["execution_results"].append(execution_result)
         self.session_contexts[session_id]["last_execution_result"] = execution_result
+        
+        logger.info(
+            "📊 [协调器] 收到执行反馈",
+            session_id=session_id,
+            execution_result_preview=str(execution_result)[:200],
+            current_step=self.session_contexts[session_id].get("step_count", 0)
+        )
         
         # 获取诊断智能体
         diagnosis_agent = self.agents.get("diagnosis_agent")
@@ -748,23 +901,79 @@ class AgentCoordinator:
                 "type": "thinking",
                 "status": "generating_next",
                 "message": "基于执行结果生成下一步...",
-                "progress": 60
+                "progress": 40
             }
             
-            # 生成下一步
-            problem_description = self.session_contexts[session_id].get("original_problem", "")
-            next_step_data = await diagnosis_agent.llm_service.generate_next_step(
-                problem_description=problem_description,
-                context=self.session_contexts[session_id]
-            )
+            # 检查是否是知识库驱动的诊断流程
+            diagnosis_flow = self.session_contexts[session_id].get("diagnosis_flow")
+            knowledge_doc = self.session_contexts[session_id].get("knowledge_doc")
             
-            # 更新步骤计数
-            self.session_contexts[session_id]["step_count"] += 1
+            if diagnosis_flow and knowledge_doc:
+                # 基于知识库生成下一步
+                logger.info(
+                    "📚 [协调器] 使用知识库驱动生成下一步",
+                    diagnosis_flow=diagnosis_flow,
+                    knowledge_doc=knowledge_doc,
+                    session_id=session_id
+                )
+                
+                yield {
+                    "type": "thinking",
+                    "status": "knowledge_driven",
+                    "message": f"基于知识库《{knowledge_doc}》生成下一步建议...",
+                    "progress": 60
+                }
+                
+                # 获取知识库中的步骤
+                # 从session_context中获取已解析的步骤
+                knowledge_steps = self.session_contexts[session_id].get("knowledge_steps", [])
+                
+                if not knowledge_steps:
+                    # 如果没有保存的步骤,使用默认的网站诊断流程
+                    if diagnosis_flow == "website_access":
+                        knowledge_steps = await self._parse_website_diagnosis_steps("")
+                    else:
+                        knowledge_steps = []
+                
+                # 生成下一步
+                next_step_data = await self._generate_knowledge_driven_next_step(
+                    problem_description=self.session_contexts[session_id].get("original_problem", ""),
+                    knowledge_steps=knowledge_steps,
+                    context=self.session_contexts[session_id],
+                    diagnosis_agent=diagnosis_agent
+                )
+                
+                # 更新步骤计数
+                self.session_contexts[session_id]["step_count"] += 1
+                
+                yield {
+                    "type": "thinking",
+                    "status": "complete",
+                    "message": "下一步生成完成",
+                    "progress": 90
+                }
+                
+            else:
+                # 通用LLM生成方式
+                logger.info(
+                    "⚠️ [协调器] 使用通用LLM生成下一步（非知识库驱动）",
+                    session_id=session_id
+                )
+                
+                problem_description = self.session_contexts[session_id].get("original_problem", "")
+                next_step_data = await diagnosis_agent.llm_service.generate_next_step(
+                    problem_description=problem_description,
+                    context=self.session_contexts[session_id]
+                )
+                
+                # 更新步骤计数
+                self.session_contexts[session_id]["step_count"] += 1
             
+            # 修正：统一使用next_step字段名
             yield {
                 "type": "next_step",
                 "analysis": next_step_data.get("analysis", ""),
-                "step": next_step_data.get("next_step", {}),
+                "next_step": next_step_data.get("next_step", {}),
                 "confidence": next_step_data.get("confidence", 0.8),
                 "status": next_step_data.get("status", "continue"),
                 "session_context": {
@@ -782,6 +991,8 @@ class AgentCoordinator:
         except Exception as e:
             error_msg = str(e) or f"未知错误：{type(e).__name__}"
             logger.error("Process execution feedback failed", error=error_msg, session_id=session_id)
+            import traceback
+            logger.error("Stack trace", stack_trace=traceback.format_exc())
             yield {
                 "type": "error",
                 "message": f"处理执行反馈失败: {error_msg}"
@@ -936,6 +1147,68 @@ class AgentCoordinator:
         """解析网站诊断步骤"""
         steps = []
         
+        # 如果没有内容,返回默认的标准网站诊断流程
+        if not content:
+            logger.info("📚 [协调器] 使用默认的网站诊断流程")
+            return [
+                {
+                    "step_number": 1,
+                    "name": "DNS解析检查",
+                    "description": "验证域名解析是否正常工作",
+                    "execution_type": "auto",
+                    "api_call": {
+                        "method": "POST",
+                        "endpoint": "/api/v1/dns/resolve",
+                        "payload": {
+                            "domain": "${domain}"
+                        }
+                    },
+                    "expected_result": "确认域名能正确解析到服务器IP地址",
+                    "next_conditions": {
+                        "success": "proceed_to_step_2",
+                        "failure": "dns_troubleshooting"
+                    }
+                },
+                {
+                    "step_number": 2,
+                    "name": "网络连通性测试",
+                    "description": "测试到目标服务器的网络连通性",
+                    "execution_type": "auto",
+                    "api_call": {
+                        "method": "POST",
+                        "endpoint": "/api/v1/ping/test",
+                        "payload": {
+                            "target": "${resolved_ip}",
+                            "count": 4
+                        }
+                    },
+                    "expected_result": "确认网络路径是否畅通",
+                    "next_conditions": {
+                        "success": "proceed_to_step_3",
+                        "failure": "network_issue"
+                    }
+                },
+                {
+                    "step_number": 3,
+                    "name": "Web服务可用性检查",
+                    "description": "检查Web服务器和应用程序的运行状态",
+                    "execution_type": "auto",
+                    "api_call": {
+                        "method": "POST",
+                        "endpoint": "/api/v1/http/check",
+                        "payload": {
+                            "url": "http://${domain}",
+                            "timeout": 10
+                        }
+                    },
+                    "expected_result": "确认Web服务是否正常提供服务",
+                    "next_conditions": {
+                        "success": "diagnosis_complete",
+                        "failure": "web_service_issue"
+                    }
+                }
+            ]
+        
         # 解析文档中的排查步骤
         if "第一步：DNS解析检查" in content:
             steps.append({
@@ -944,11 +1217,10 @@ class AgentCoordinator:
                 "description": "验证域名解析是否正常工作",
                 "execution_type": "auto",
                 "api_call": {
-                    "service": "network_management",
-                    "action": "dns_resolve",
-                    "parameters": {
-                        "domain": "${domain}",
-                        "dns_servers": ["8.8.8.8", "1.1.1.1"]
+                    "method": "POST",
+                    "endpoint": "/api/v1/dns/resolve",
+                    "payload": {
+                        "domain": "${domain}"
                     }
                 },
                 "expected_result": "确认域名能正确解析到服务器IP地址",
@@ -965,12 +1237,11 @@ class AgentCoordinator:
                 "description": "测试到目标服务器的网络连通性",
                 "execution_type": "auto",
                 "api_call": {
-                    "service": "network_management",
-                    "action": "ping_test",
-                    "parameters": {
+                    "method": "POST",
+                    "endpoint": "/api/v1/ping/test",
+                    "payload": {
                         "target": "${resolved_ip}",
-                        "count": 4,
-                        "timeout": 5
+                        "count": 4
                     }
                 },
                 "expected_result": "确认网络路径是否畅通",
@@ -1060,15 +1331,16 @@ class AgentCoordinator:
                 "status": "resolved"
             }
         
-        # 替换参数占位符
+        # 基于知识库的参数映射
         api_call = next_step_info.get("api_call", {})
         if api_call:
-            api_params = api_call.get("parameters", {})
-            # 替换域名参数
-            if "domain" in parameters:
-                for key, value in api_params.items():
-                    if isinstance(value, str) and "${domain}" in value:
-                        api_params[key] = value.replace("${domain}", parameters["domain"])
+            # 使用知识库驱动的参数替换
+            api_call = await self._apply_parameter_mapping_from_knowledge(
+                api_call=api_call,
+                context=context,
+                parameters=parameters,
+                previous_results=context.get("execution_results", [])
+            )
         
         # 生成基于知识库的下一步建议
         return {
@@ -1104,6 +1376,231 @@ class AgentCoordinator:
         
         reader = get_knowledge_reader()
         return await reader.read_document(document_name)
+    
+    async def _apply_parameter_mapping_from_knowledge(
+        self,
+        api_call: Dict[str, Any],
+        context: Dict[str, Any],
+        parameters: Dict[str, Any],
+        previous_results: List[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        """
+        基于知识库的参数映射和替换
+        
+        这个方法从 knowledge_base/mappings/parameter_mapping_network.md 中获取参数映射规则，
+        然后使用 KnowledgeAgent 来应用这些规则。
+        
+        Args:
+            api_call: API调用信息，包含 payload 等字段
+            context: 当前上下文
+            parameters: 从问题描述中提取的参数
+            previous_results: 之前的执行结果
+            
+        Returns:
+            替换后的 api_call
+        """
+        try:
+            logger.info(
+                "📚 [参数映射] 开始基于知识库的参数映射",
+                api_call=api_call,
+                parameters=parameters,
+                has_previous_results=len(previous_results) > 0
+            )
+            
+            # 1. 读取参数映射知识库文档
+            mapping_knowledge = await self._read_knowledge_document("parameter_mapping_network.md")
+            
+            if not mapping_knowledge:
+                logger.warning("⚠️ [参数映射] 未找到参数映射知识库，使用默认替换逻辑")
+                return self._fallback_parameter_replacement(api_call, parameters, previous_results)
+            
+            logger.info("📖 [参数映射] 成功读取参数映射知识库", doc_length=len(mapping_knowledge))
+            
+            # 2. 使用 KnowledgeAgent 和 LLM 来应用映射规则
+            diagnosis_agent = self.agents.get("diagnosis_agent")
+            if not diagnosis_agent or not diagnosis_agent.llm_service or not diagnosis_agent.llm_service.provider:
+                logger.warning("⚠️ [参数映射] 无法获取LLM服务，使用默认替换逻辑")
+                return self._fallback_parameter_replacement(api_call, parameters, previous_results)
+            
+            # 3. 构造 LLM 提示词，让它根据知识库规则替换参数
+            system_prompt = f"""你是一个参数映射专家。请根据以下知识库中的参数映射规则，将 API 调用中的占位符替换为实际值。
+
+# 参数映射知识库
+{mapping_knowledge}
+
+# 映射原则：
+1. **优先级**：用户提供的参数 > 上一步执行结果 > 上下文信息
+2. **格式转换**：根据目标 API 要求进行格式转换（如 IP 转 URL）
+3. **智能提取**：从复杂的 JSON 响应中提取关键字段（如从result.primary_ip提取IP地址）
+4. **上下文保持**：确保诊断过程中的关键信息不丢失
+
+# 输出要求：
+- 只输出一个完整的JSON对象，不要有任何其他内容
+- 保持 api_call 的原有结构（包含method, endpoint, payload字段）
+- 将所有占位符（如 ${{domain}}, ${{target}}, ${{resolved_ip}} 等）替换为实际值
+- 如果无法确定某个参数的值，保留占位符
+- 确保输出的JSON格式正确，可以被json.loads()解析
+"""
+            
+            user_prompt = f"""请处理以下 API 调用的参数映射：
+
+# 当前 API 调用：
+```json
+{json.dumps(api_call, ensure_ascii=False, indent=2)}
+```
+
+# 可用的参数来源：
+
+## 1. 用户提供的参数：
+```json
+{json.dumps(parameters, ensure_ascii=False, indent=2)}
+```
+
+## 2. 上一步执行结果：
+```json
+{json.dumps(previous_results[-1] if previous_results else {}, ensure_ascii=False, indent=2)}
+```
+
+## 3. 上下文信息：
+```json
+{json.dumps({k: v for k, v in context.items() if k in ["target_info", "dns_result", "ping_result", "http_result", "execution_results"]}, ensure_ascii=False, indent=2)}
+```
+
+请根据知识库中的映射规则，将占位符替换为实际值，并返回完整的 api_call JSON 对象。
+只输出JSON，不要有任何其他文字说明。
+"""
+            
+            # 调用 LLM 进行参数映射
+            logger.info(
+                "🤖 [参数映射] 开始调用 LLM",
+                prompt_length=len(user_prompt),
+                system_length=len(system_prompt)
+            )
+            
+            try:
+                response = await diagnosis_agent.llm_service.provider.generate(
+                    prompt=user_prompt,
+                    system=system_prompt,
+                    temperature=0.1,  # 使用低温度确保结果稳定
+                    max_tokens=2000
+                )
+                logger.info("✅ [参数映射] LLM 调用成功", response_length=len(response))
+            except Exception as llm_error:
+                logger.error(f"❌ [参数映射] LLM 调用失败: {llm_error}", exc_info=True)
+                logger.warning("⚠️ [参数映射] LLM 调用失败，使用默认替换逻辑")
+                return self._fallback_parameter_replacement(api_call, parameters, previous_results)
+            
+            # 解析 LLM 响应
+            response_text = response.strip()
+            
+            # 提取 JSON
+            if "```json" in response_text:
+                json_start = response_text.find("```json") + 7
+                json_end = response_text.find("```", json_start)
+                response_text = response_text[json_start:json_end].strip()
+            elif "```" in response_text:
+                json_start = response_text.find("```") + 3
+                json_end = response_text.find("```", json_start)
+                response_text = response_text[json_start:json_end].strip()
+            
+            try:
+                mapped_api_call = json.loads(response_text)
+                logger.info(
+                    "📚 [知识库驱动] 参数映射成功",
+                    original_payload=api_call.get("payload"),
+                    mapped_payload=mapped_api_call.get("payload")
+                )
+                return mapped_api_call
+            except json.JSONDecodeError as e:
+                logger.error(f"❌ [参数映射] LLM返回的JSON解析失败: {e}")
+                logger.error(f"原始响应: {response_text[:500]}")
+                logger.warning("⚠️ [参数映射] 使用默认替换逻辑")
+                return self._fallback_parameter_replacement(api_call, parameters, previous_results)
+                
+        except Exception as e:
+            logger.error(f"知识库驱动的参数映射失败: {e}", exc_info=True)
+            return self._fallback_parameter_replacement(api_call, parameters, previous_results)
+    
+    def _fallback_parameter_replacement(
+        self,
+        api_call: Dict[str, Any],
+        parameters: Dict[str, Any],
+        previous_results: List[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        """
+        默认的参数替换逻辑（当知识库不可用时作为后备）
+        注意：这是临时后备方案，不应该被广泛使用
+        """
+        logger.warning("使用后备的参数替换逻辑（非知识库驱动）")
+        
+        api_payload = api_call.get("payload", {})
+        
+        # 1. 从用户参数中替换
+        for param_name, param_value in parameters.items():
+            placeholder = f"${{{param_name}}}"
+            for key, value in list(api_payload.items()):
+                if isinstance(value, str) and placeholder in value:
+                    api_payload[key] = value.replace(placeholder, str(param_value))
+                    logger.info(f"✅ [参数替换] {placeholder} -> {param_value}")
+        
+        # 2. 从上一步结果中提取常见参数
+        if previous_results:
+            last_result = previous_results[-1]
+            
+            # 尝试不同的结果结构
+            result_data = None
+            
+            # 情兵1: result 字段
+            if "result" in last_result:
+                result_data = last_result.get("result", {})
+            # 情兵2: data 字段 (前端 callRealAPI 的包装格式)
+            elif "data" in last_result:
+                result_data = last_result.get("data", {})
+            # 情兵3: 直接就是结果
+            else:
+                result_data = last_result
+            
+            logger.info(
+                "🔍 [参数替换] 从上一步结果提取参数",
+                result_data_keys=list(result_data.keys()) if isinstance(result_data, dict) else "not_dict",
+                has_primary_ip="primary_ip" in result_data if isinstance(result_data, dict) else False
+            )
+            
+            # DNS -> Ping: primary_ip -> target
+            if "${resolved_ip}" in str(api_payload) or "${target}" in str(api_payload):
+                # 尝试多种可能的字段名
+                ip_value = None
+                if isinstance(result_data, dict):
+                    ip_value = result_data.get("primary_ip") or result_data.get("resolved_ip") or result_data.get("ip")
+                
+                if ip_value:
+                    logger.info(f"✅ [参数替换] 从DNS结果提取IP: {ip_value}")
+                    for key, value in list(api_payload.items()):
+                        if isinstance(value, str):
+                            if "${resolved_ip}" in value:
+                                api_payload[key] = value.replace("${resolved_ip}", str(ip_value))
+                                logger.info(f"✅ [参数替换] ${{resolved_ip}} -> {ip_value}")
+                            if "${target}" in value:
+                                api_payload[key] = value.replace("${target}", str(ip_value))
+                                logger.info(f"✅ [参数替换] ${{target}} -> {ip_value}")
+                else:
+                    logger.warning("⚠️ [参数替换] 未能从上一步结果中提取IP地址")
+            
+            # Ping -> HTTP: target -> url
+            if "${url}" in str(api_payload):
+                if "target" in result_data and "domain" in parameters:
+                    url = f"http://{parameters['domain']}"
+                    for key, value in list(api_payload.items()):
+                        if isinstance(value, str) and "${url}" in value:
+                            api_payload[key] = value.replace("${url}", url)
+                            logger.info(f"✅ [参数替换] ${{url}} -> {url}")
+        
+        logger.info(
+            "📊 [参数替换] 后备替换完成",
+            final_payload=api_payload
+        )
+        
+        return api_call
     
     async def _extract_first_step_from_knowledge(
         self,

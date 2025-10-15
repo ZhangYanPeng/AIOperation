@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>SSE Browser Test</title>
+    <meta charset="UTF-8">
+</head>
+<body>
+    <h1>SSE Browser Direct Test</h1>
+    <div id="status">准备中...</div>
+    <div id="logs" style="white-space: pre-wrap; font-family: monospace; background: #f0f0f0; padding: 10px; margin-top: 10px;"></div>
+    
+    <script>
+        const statusDiv = document.getElementById('status');
+        const logsDiv = document.getElementById('logs');
+        
+        function log(msg) {
+            const timestamp = new Date().toISOString().slice(11, 23);
+            logsDiv.textContent += `[${timestamp}] ${msg}\n`;
+            console.log(msg);
+        }
+        
+        async function testSSE() {
+            try {
+                // 创建会话
+                statusDiv.textContent = '正在创建会话...';
+                log('创建会话...');
+                
+                const createResp = await fetch('http://localhost:8000/api/v1/diagnosis/sessions', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        problem_description: '浏览器SSE测试',
+                        target_system: 'test'
+                    })
+                });
+                
+                const sessionData = await createResp.json();
+                const sessionId = sessionData.id;
+                log(`✅ 会话创建成功: ${sessionId}`);
+                
+                // 测试SSE端点
+                statusDiv.textContent = '正在连接SSE端点...';
+                log('\n测试SSE端点...');
+                
+                const url = `http://localhost:8000/api/v1/diagnosis/sessions/${sessionId}/stream`;
+                log(`URL: ${url}`);
+                
+                const requestBody = {
+                    message: '浏览器测试消息',
+                    message_type: 'user'
+                };
+                
+                log(`发送POST请求...`);
+                log(`Body: ${JSON.stringify(requestBody)}`);
+                
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'text/event-stream',
+                        'Cache-Control': 'no-cache'
+                    },
+                    body: JSON.stringify(requestBody)
+                });
+                
+                log(`\n✅ 响应状态: ${response.status} ${response.statusText}`);
+                log(`Content-Type: ${response.headers.get('Content-Type')}`);
+                log(`Transfer-Encoding: ${response.headers.get('Transfer-Encoding')}`);
+                log(`\n所有响应头:`);
+                for (const [key, value] of response.headers.entries()) {
+                    log(`  ${key}: ${value}`);
+                }
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                
+                const reader = response.body.getReader();
+                log('\n✅ 获取到Reader对象');
+                log('\n开始读取流式数据...\n');
+                
+                statusDiv.textContent = '正在接收数据...';
+                
+                const decoder = new TextDecoder();
+                let lineCount = 0;
+                let buffer = '';
+                
+                const startTime = Date.now();
+                
+                while (true) {
+                    log('⏳ 等待下一个chunk...');
+                    const { done, value } = await reader.read();
+                    
+                    const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
+                    
+                    if (done) {
+                        log(`\n[${elapsed}s] ✅ 流结束`);
+                        statusDiv.textContent = `完成！接收了${lineCount}行数据`;
+                        break;
+                    }
+                    
+                    const chunk = decoder.decode(value, { stream: true });
+                    buffer += chunk;
+                    
+                    // 按行分割
+                    const lines = buffer.split('\n');
+                    buffer = lines.pop() || '';
+                    
+                    for (const line of lines) {
+                        if (line.trim()) {
+                            lineCount++;
+                            log(`[${elapsed}s] ${line}`);
+                        }
+                    }
+                    
+                    // 超过20行后停止
+                    if (lineCount > 20) {
+                        log('\n已接收20行，停止测试');
+                        statusDiv.textContent = `测试完成！接收了${lineCount}行数据`;
+                        reader.cancel();
+                        break;
+                    }
+                    
+                    // 超时10秒
+                    if (elapsed > '10') {
+                        log('\n10秒超时，停止测试');
+                        statusDiv.textContent = `超时！接收了${lineCount}行数据`;
+                        reader.cancel();
+                        break;
+                    }
+                }
+                
+                if (lineCount === 0) {
+                    log('\n❌ 错误：没有接收到任何数据！');
+                    statusDiv.textContent = '失败：没有接收到数据';
+                } else {
+                    log(`\n✅ 总共接收了 ${lineCount} 行数据`);
+                }
+                
+            } catch (error) {
+                log(`\n❌ 错误: ${error.message}`);
+                log(error.stack);
+                statusDiv.textContent = `错误: ${error.message}`;
+            }
+        }
+        
+        // 页面加载后自动开始测试
+        window.addEventListener('load', () => {
+            log('页面加载完成，开始测试...\n');
+            testSSE();
+        });
+    </script>
+</body>
+</html>
