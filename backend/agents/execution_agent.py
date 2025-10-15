@@ -258,11 +258,16 @@ class ExecutionAgent(BaseAgent):
         action_info: Dict[str, Any], 
         context: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """调用HTTP接口"""
+        """调用HTTP接口 - 基于映射文档的零硬编码实现"""
         try:
             await self._ensure_http_client()
             
-            # 获取接口规范
+            logger.info(
+                "🔧 [执行智能体] 开始调用HTTP接口",
+                interface=interface_name
+            )
+            
+            # 1. 获取接口规范（从知识库）
             interface_spec = await self._get_interface_spec(interface_name)
             if not interface_spec:
                 return {
@@ -271,39 +276,49 @@ class ExecutionAgent(BaseAgent):
                     "interface_name": interface_name
                 }
             
-            # 生成请求参数
-            param_result = self.parameter_generator.generate_parameters(
-                interface_spec=interface_spec,
-                context=context,
-                user_provided=action_info.get("parameters", {})
+            # 2. 从接口映射智能体获取参数（已由诊断智能体提供）
+            parameters = action_info.get("parameters", {})
+            
+            logger.info(
+                "✅ [执行智能体] 接收到参数",
+                interface=interface_name,
+                param_count=len(parameters)
             )
             
-            if not param_result.is_complete():
-                logger.warning("Missing required parameters", 
-                             interface=interface_name,
-                             missing=param_result.missing_required)
-                if param_result.missing_required:
-                    return {
-                        "status": "failed",
-                        "error": f"缺少必需参数: {', '.join(param_result.missing_required)}",
-                        "interface_name": interface_name,
-                        "missing_parameters": param_result.missing_required
-                    }
+            # 3. 验证参数完整性
+            validation_result = self._validate_parameters(interface_spec, parameters)
+            if not validation_result["valid"]:
+                logger.warning(
+                    "⚠️ [执行智能体] 参数验证失败",
+                    interface=interface_name,
+                    missing=validation_result.get("missing_required", [])
+                )
+                return {
+                    "status": "failed",
+                    "error": f"缺少必需参数: {', '.join(validation_result.get('missing_required', []))}",
+                    "interface_name": interface_name,
+                    "missing_parameters": validation_result.get("missing_required", [])
+                }
             
-            # 构建 HTTP 请求
-            http_request = await self._build_http_request(interface_spec, param_result.parameters)
+            # 4. 构建HTTP请求
+            http_request = await self._build_http_request(interface_spec, parameters)
             
-            # 发送请求
+            # 5. 发送请求
+            logger.info(
+                "🚀 [执行智能体] 发送HTTP请求",
+                method=http_request.method,
+                url=http_request.url
+            )
             http_response = await self.http_client.request(http_request)
             
-            # 处理响应
+            # 6. 处理响应
             processed_response = self.response_processor.process_response(
                 http_response=http_response,
                 interface_spec=interface_spec,
                 context=context
             )
             
-            # 返回结果
+            # 7. 返回结果
             result = {
                 "status": "success" if processed_response.success else "failed",
                 "interface_name": interface_name,
@@ -312,27 +327,54 @@ class ExecutionAgent(BaseAgent):
                 "extracted_data": processed_response.extracted_data.to_dict(),
                 "message": processed_response.message,
                 "confidence": processed_response.confidence,
-                "parameter_confidence": param_result.confidence,
-                "warnings": processed_response.warnings + param_result.warnings
+                "warnings": processed_response.warnings
             }
             
             if not processed_response.success:
                 result["error"] = processed_response.message
             
-            logger.info("Interface call completed",
-                       interface=interface_name,
-                       status=result["status"],
-                       response_time=http_response.elapsed_ms)
+            logger.info(
+                "✅ [执行智能体] 接口调用完成",
+                interface=interface_name,
+                status=result["status"],
+                response_time=http_response.elapsed_ms
+            )
             
             return result
                 
         except Exception as e:
-            logger.error("Interface call failed", interface_name=interface_name, error=str(e))
+            logger.error("接口调用失败", interface_name=interface_name, error=str(e))
             return {
                 "status": "failed",
                 "error": str(e),
                 "interface_name": interface_name
             }
+    
+    def _validate_parameters(
+        self,
+        interface_spec: Dict[str, Any],
+        parameters: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """验证参数完整性"""
+        missing_required = []
+        
+        # 获取所有参数定义
+        param_specs = interface_spec.get("parameters", {})
+        
+        # 检查所有参数类型（path, query, body）
+        for param_type in ["path", "query", "body"]:
+            type_params = param_specs.get(param_type, [])
+            for param_def in type_params:
+                param_name = param_def.get("name")
+                required = param_def.get("required", False)
+                
+                if required and param_name not in parameters:
+                    missing_required.append(param_name)
+        
+        return {
+            "valid": len(missing_required) == 0,
+            "missing_required": missing_required
+        }
     
     async def _execute_command(self, command: str, context: Dict[str, Any]) -> Dict[str, Any]:
         """执行命令行命令"""
