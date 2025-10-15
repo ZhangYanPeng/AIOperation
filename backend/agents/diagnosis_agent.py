@@ -447,238 +447,322 @@ class DiagnosisAgent(BaseAgent):
             logger.error("检索知识库失败", error=str(e))
             return []
     
-    async def _auto_execute_step_if_needed(
-        self, 
-        next_step_data: Dict[str, Any],
-        problem_description: str,
-        context: Dict[str, Any]
-    ) -> Optional[Dict[str, Any]]:
-        """检查步骤是否需要自动执行接口调用"""
-        next_step = next_step_data.get("next_step", {})
-        step_description = next_step.get("description", "")
-        
-        logger.info(
-            "🔍 [诊断智能体] 检查是否需要自动执行接口",
-            step_description=step_description
-        )
-        
-        # 定义需要自动调用接口的步骤模式
-        auto_execution_patterns = {
-            "域名解析": {
-                "interface_name": "DNS解析",
-                "interface_path": "/dns/resolve",
-                "knowledge_doc": "api_parsing_dns.md",
-                "param_extractor": self._extract_domain_from_description
-            },
-            "ping": {
-                "interface_name": "网络连通性测试",
-                "interface_path": "/connectivity/ping",
-                "knowledge_doc": "api_parsing_ping.md",
-                "param_extractor": self._extract_ip_from_context
-            },
-            "HTTP": {
-                "interface_name": "HTTP服务检查",
-                "interface_path": "/connectivity/http-check",
-                "knowledge_doc": "api_parsing_http.md",
-                "param_extractor": self._extract_url_from_context
-            }
-        }
-        
-        # 检查步骤描述是否匹配自动执行模式
-        for pattern, config in auto_execution_patterns.items():
-            if pattern in step_description:
-                logger.info(
-                    "✅ [诊断智能体] 识别到需要自动执行的步骤",
-                    pattern=pattern,
-                    interface_name=config["interface_name"],
-                    step_desc=step_description
-                )
-                
-                # 执行自动接口调用
-                return await self._execute_interface_automatically(
-                    pattern=pattern,
-                    config=config,
-                    problem_description=problem_description,
-                    context=context
-                )
-        
-        logger.info("ℹ️ [诊断智能体] 该步骤无需自动执行接口")
-        return None
-    
-    async def _execute_interface_automatically(
+    async def _stage1_suggestion_generation(
         self,
-        pattern: str,
-        config: Dict[str, Any],
         problem_description: str,
         context: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """自动执行接口调用"""
-        interface_name = config["interface_name"]
-        knowledge_doc = config["knowledge_doc"]
-        param_extractor = config["param_extractor"]
-        
-        logger.info(
-            "🚀 [诊断智能体] 开始自动执行接口调用",
-            caller="diagnosis_agent",
-            target="execution_agent",
-            interface=interface_name,
-            knowledge_doc=knowledge_doc
-        )
-        
+        """阶段1: 建议生成 - 从诊断流程文档提取运维操作建议"""
         try:
-            # 1. 从知识库检索接口规范
-            logger.info(
-                "📚 [诊断智能体] 步骤1: 调用知识智能体检索接口规范",
-                caller="diagnosis_agent",
-                target="knowledge_agent",
-                interface_name=interface_name
+            # 检索诊断流程知识
+            knowledge_results = await self._retrieve_diagnosis_knowledge(problem_description)
+            
+            if not knowledge_results:
+                return {
+                    "error": "未找到相关诊断知识",
+                    "type": "error"
+                }
+            
+            # 将知识库结果加入上下文
+            enriched_context = {
+                **context,
+                "knowledge_base_results": knowledge_results
+            }
+            
+            # 使用LLM服务生成下一步建议
+            next_step_data = await self.llm_service.generate_next_step(
+                problem_description=problem_description,
+                context=enriched_context
             )
             
-            interface_spec = None
-            if "knowledge_agent" in self.collaborators:
-                interface_response = await self.request_collaboration(
-                    target_agent_id="knowledge_agent",
-                    task_description=f"查找接口文档: {interface_name}",
-                    input_data={"interface_name": interface_name}
+            # 提取运维操作建议
+            operation_suggestion = next_step_data.get("analysis", "")
+            if not operation_suggestion:
+                operation_suggestion = next_step_data.get("next_step", {}).get("description", "")
+            
+            return {
+                "operation_suggestion": operation_suggestion,
+                "next_step_data": next_step_data,
+                "knowledge_results": knowledge_results
+            }
+            
+        except Exception as e:
+            logger.error("阶段1失败", error=str(e))
+            return {
+                "error": str(e),
+                "type": "error"
+            }
+    
+    async def _stage2_interface_lookup(
+        self,
+        operation_suggestion: str,
+        context: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """阶段2: 接口查找 - 在映射表中查找对应API"""
+        try:
+            # 调用接口映射智能体
+            if "interface_mapping_agent" in self.collaborators:
+                mapping_response = await self.request_collaboration(
+                    target_agent_id="interface_mapping_agent",
+                    task_description="查找操作对应的API接口",
+                    input_data={
+                        "operation_description": operation_suggestion,
+                        "context": context
+                    }
                 )
-                interface_spec = interface_response.get("interface_spec")
                 
-                if interface_spec:
-                    logger.info(
-                        "✅ [诊断智能体] 成功检索到接口规范",
-                        interface=interface_name,
-                        has_params=bool(interface_spec.get("parameters"))
-                    )
-                else:
-                    logger.warning(
-                        "⚠️ [诊断智能体] 未找到接口规范",
-                        interface=interface_name
-                    )
-            
-            # 2. 提取参数
-            logger.info("🔧 [诊断智能体] 步骤2: 提取接口调用参数")
-            parameters = param_extractor(problem_description, context)
+                mapping_result = mapping_response.get("mapping_result", {})
+                return mapping_result
+            else:
+                logger.warning("接口映射智能体不可用")
+                return {
+                    "error": "接口映射服务不可用",
+                    "found": False
+                }
+                
+        except Exception as e:
+            logger.error("阶段2失败", error=str(e))
+            return {
+                "error": str(e),
+                "found": False
+            }
+    
+    async def _stage3_execution_decision(
+        self,
+        api_identifier: str,
+        automation_support: str,
+        stage2_result: Dict[str, Any],
+        problem_description: str,
+        context: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """阶段3: 执行决策 - 判断自动化级别并提取参数"""
+        try:
+            # 判断自动化级别
+            if automation_support == "完全自动":
+                # 自动执行
+                return await self._execute_automatically(
+                    api_identifier,
+                    stage2_result,
+                    problem_description,
+                    context
+                )
+            elif automation_support == "需人工确认":
+                # 需要人工确认
+                return await self._prepare_for_manual_confirmation(
+                    api_identifier,
+                    stage2_result,
+                    problem_description,
+                    context
+                )
+            else:
+                # 仅建议，不执行
+                return {
+                    "type": "manual_suggestion",
+                    "analysis": stage2_result.get("matched_operation", ""),
+                    "step": {"description": stage2_result.get("matched_operation", "")},
+                    "confidence": stage2_result.get("confidence", 0.8),
+                    "status": "manual_required",
+                    "summary": "该操作需要人工执行"
+                }
+                
+        except Exception as e:
+            logger.error("阶段3失败", error=str(e))
+            return {
+                "type": "error",
+                "error": str(e),
+                "status": "error"
+            }
+    
+    async def _execute_automatically(
+        self,
+        api_identifier: str,
+        stage2_result: Dict[str, Any],
+        problem_description: str,
+        context: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """自动执行API调用"""
+        try:
             logger.info(
-                "✅ [诊断智能体] 参数提取完成",
+                "🚀 [论断智能体] 开始自动执行",
+                api=api_identifier
+            )
+            
+            # 1. 提取参数
+            if "interface_mapping_agent" in self.collaborators:
+                param_response = await self.request_collaboration(
+                    target_agent_id="interface_mapping_agent",
+                    task_description="提取API调用参数",
+                    input_data={
+                        "api_identifier": api_identifier,
+                        "user_input": problem_description,
+                        "context": context
+                    }
+                )
+                
+                parameters = param_response.get("parameters", {})
+            else:
+                parameters = {}
+            
+            logger.info(
+                "✅ [论断智能体] 参数提取完成",
                 parameters=parameters
             )
             
-            # 3. 调用执行智能体
-            logger.info(
-                "🎯 [诊断智能体] 步骤3: 调用执行智能体执行接口",
-                caller="diagnosis_agent",
-                target="execution_agent",
-                interface=interface_name,
-                parameters=parameters
-            )
-            
+            # 2. 调用执行智能体
             if "execution_agent" in self.collaborators:
                 execution_result = await self.request_collaboration(
                     target_agent_id="execution_agent",
-                    task_description=f"调用接口: {interface_name}",
+                    task_description=f"调用接口: {api_identifier}",
                     input_data={
-                        "interface_name": interface_name,
+                        "interface_name": api_identifier,
                         "parameters": parameters,
                         "context": context
                     }
                 )
                 
                 logger.info(
-                    "✅ [诊断智能体] 接口调用完成",
-                    interface=interface_name,
-                    status=execution_result.get("status"),
-                    http_status=execution_result.get("http_status")
+                    "✅ [论断智能体] 接口调用完成",
+                    status=execution_result.get("status")
                 )
                 
-                # 4. 返回执行结果
+                # 3. 提取返回信息到上下文
+                extracted_info = await self._extract_return_info(
+                    execution_result,
+                    stage2_result.get("return_mapping", {})
+                )
+                
                 return {
                     "type": "auto_executed",
-                    "analysis": f"已自动执行{interface_name}接口",
+                    "analysis": f"已自动执行{api_identifier}接口",
                     "step": {
-                        "description": f"自动调用{interface_name}",
-                        "interface_name": interface_name,
+                        "description": f"自动调用{api_identifier}",
+                        "interface_name": api_identifier,
                         "parameters": parameters,
                         "execution_type": "auto"
                     },
                     "execution_result": execution_result,
+                    "extracted_info": extracted_info,
                     "confidence": 0.9,
                     "status": "continue",
-                    "summary": f"已自动执行{interface_name}，状态: {execution_result.get('status')}"
+                    "summary": f"已自动执行{api_identifier}，状态: {execution_result.get('status')}"
                 }
             else:
                 logger.error("执行智能体不可用")
-                return None
+                return {
+                    "type": "error",
+                    "error": "执行服务不可用",
+                    "status": "error"
+                }
                 
         except Exception as e:
-            logger.error(
-                "自动执行接口失败",
-                interface=interface_name,
-                error=str(e)
-            )
+            logger.error("自动执行失败", error=str(e))
+            return {
+                "type": "error",
+                "error": str(e),
+                "status": "error"
+            }
+    
+    async def _prepare_for_manual_confirmation(
+        self,
+        api_identifier: str,
+        stage2_result: Dict[str, Any],
+        problem_description: str,
+        context: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """准备人工确认所需的信息"""
+        try:
+            # 提取参数
+            if "interface_mapping_agent" in self.collaborators:
+                param_response = await self.request_collaboration(
+                    target_agent_id="interface_mapping_agent",
+                    task_description="提取API调用参数",
+                    input_data={
+                        "api_identifier": api_identifier,
+                        "user_input": problem_description,
+                        "context": context
+                    }
+                )
+                
+                parameters = param_response.get("parameters", {})
+            else:
+                parameters = {}
+            
+            return {
+                "type": "manual_confirmation_required",
+                "analysis": f"请确认是否执行{api_identifier}接口",
+                "step": {
+                    "description": stage2_result.get("matched_operation", ""),
+                    "interface_name": api_identifier,
+                    "parameters": parameters,
+                    "execution_type": "manual_confirm"
+                },
+                "parameters": parameters,
+                "confidence": stage2_result.get("confidence", 0.8),
+                "status": "awaiting_confirmation",
+                "summary": f"请确认执行: {api_identifier}"
+            }
+            
+        except Exception as e:
+            logger.error("准备人工确认失败", error=str(e))
+            return {
+                "type": "error",
+                "error": str(e),
+                "status": "error"
+            }
+    
+    async def _extract_return_info(
+        self,
+        execution_result: Dict[str, Any],
+        return_mapping: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """根据返回映射提取关键信息"""
+        extracted_info = {}
+        
+        try:
+            for key, mapping_config in return_mapping.items():
+                technical_path = mapping_config.get("technical_path", "")
+                context_key = mapping_config.get("context_key", key)
+                
+                # 按路径提取值
+                value = self._extract_by_path(execution_result, technical_path)
+                if value is not None:
+                    extracted_info[context_key] = value
+                    
+        except Exception as e:
+            logger.error("提取返回信息失败", error=str(e))
+        
+        return extracted_info
+    
+    def _extract_by_path(self, data: Dict[str, Any], path: str) -> Any:
+        """按路径提取数据"""
+        if not path or not data:
             return None
+        
+        parts = path.split(".")
+        current = data
+        
+        for part in parts:
+            # 处理数组索引
+            if "[" in part and "]" in part:
+                key = part[:part.index("[")]
+                index = int(part[part.index("[")+1:part.index("]")])
+                if isinstance(current, dict) and key in current:
+                    current = current[key]
+                    if isinstance(current, list) and len(current) > index:
+                        current = current[index]
+                    else:
+                        return None
+                else:
+                    return None
+            else:
+                if isinstance(current, dict) and part in current:
+                    current = current[part]
+                else:
+                    return None
+        
+        return current
     
-    def _extract_domain_from_description(self, problem_description: str, context: Dict[str, Any]) -> Dict[str, str]:
-        """从问题描述中提取域名"""
-        # 简单的域名提取逻辑，可以优化
-        import re
-        
-        # 尝试从问题描述中提取域名
-        domain_pattern = r'(?:www\.)?([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}'
-        matches = re.findall(domain_pattern, problem_description)
-        
-        if matches:
-            domain = matches[0] if isinstance(matches[0], str) else ''.join(matches[0])
-            logger.info(f"从问题描述中提取到域名: {domain}")
-            return {"domain": domain}
-        
-        # 如果没有找到，使用默认值
-        logger.warning("未能从问题描述中提取域名，使用示例域名")
-        return {"domain": "www.example.com"}
-    
-    def _extract_ip_from_context(self, problem_description: str, context: Dict[str, Any]) -> Dict[str, str]:
-        """从上下文中提取IP地址"""
-        # 从上一步的DNS解析结果中获取IP
-        previous_results = context.get("previous_results", {})
-        primary_ip = previous_results.get("primary_ip")
-        
-        if primary_ip:
-            logger.info(f"从上下文中提取到IP: {primary_ip}")
-            return {"target": primary_ip}
-        
-        # 尝试从问题描述中提取
-        import re
-        ip_pattern = r'\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b'
-        matches = re.findall(ip_pattern, problem_description)
-        
-        if matches:
-            logger.info(f"从问题描述中提取到IP: {matches[0]}")
-            return {"target": matches[0]}
-        
-        logger.warning("未能提取IP地址")
-        return {"target": "8.8.8.8"}  # 默认值
-    
-    def _extract_url_from_context(self, problem_description: str, context: Dict[str, Any]) -> Dict[str, str]:
-        """从上下文中提取URL"""
-        # 从上一步的结果中获取IP或域名
-        previous_results = context.get("previous_results", {})
-        target = previous_results.get("target") or previous_results.get("primary_ip")
-        
-        if target:
-            url = f"http://{target}"
-            logger.info(f"构造URL: {url}")
-            return {"url": url}
-        
-        # 尝试从问题描述中提取URL
-        import re
-        url_pattern = r'https?://[^\s]+'
-        matches = re.findall(url_pattern, problem_description)
-        
-        if matches:
-            logger.info(f"从问题描述中提取到URL: {matches[0]}")
-            return {"url": matches[0]}
-        
-        logger.warning("未能提取URL")
-        return {"url": "http://www.example.com"}
+
 
     async def _collaborative_diagnosis(
         self, 
@@ -686,79 +770,77 @@ class DiagnosisAgent(BaseAgent):
         problem_description: str, 
         context: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """协作诊断 - 逐步引导式诊断的核心方法"""
+        """协作诊断 - 三阶段流程实现"""
         try:
-            # 检查是否是首次诊断
-            is_initial = context.get('previous_steps') is None or len(context.get('previous_steps', [])) == 0
-            
             logger.info(
-                "🔍 [诊断智能体] 开始协作诊断",
+                "🔍 [诊断智能体] 开始三阶段协作诊断",
                 session_id=session_id,
-                is_initial=is_initial,
                 problem=problem_description[:100]
             )
             
-            if is_initial:
-                # 首次诊断 - 先检索知识库获取诊断流程
-                knowledge_results = await self._retrieve_diagnosis_knowledge(problem_description)
-                
-                # 将知识库结果加入上下文
-                enriched_context = {"knowledge_base_results": knowledge_results}
-                
-                # 使用LLM服务生成下一步建议
-                next_step_data = await self.llm_service.generate_next_step(
-                    problem_description=problem_description,
-                    context=enriched_context
-                )
-                
-                # 检查是否需要自动调用接口
-                auto_execution_result = await self._auto_execute_step_if_needed(
-                    next_step_data, problem_description, context
-                )
-                
-                if auto_execution_result:
-                    # 如果已自动执行，返回执行结果
-                    return auto_execution_result
-                
+            # ========== 阶段1: 建议生成 ==========
+            logger.info("📋 [阶段1] 建议生成 - 检索诊断流程知识")
+            stage1_result = await self._stage1_suggestion_generation(
+                problem_description, context
+            )
+            
+            if stage1_result.get("error"):
+                return stage1_result
+            
+            operation_suggestion = stage1_result.get("operation_suggestion")
+            logger.info(
+                "✅ [阶段1] 完成 - 生成运维建议",
+                suggestion=operation_suggestion[:100]
+            )
+            
+            # ========== 阶段2: 接口查找 ==========
+            logger.info("🔍 [阶段2] 接口查找 - 查询映射表")
+            stage2_result = await self._stage2_interface_lookup(
+                operation_suggestion, context
+            )
+            
+            if stage2_result.get("error"):
+                return stage2_result
+            
+            if not stage2_result.get("found"):
+                # 无对应接口，返回文本建议
+                logger.info("ℹ️ [阶段2] 未找到接口 - 返回人工操作建议")
                 return {
-                    "type": "next_step",
-                    "analysis": next_step_data.get("analysis", ""),
-                    "step": next_step_data.get("next_step", {}),
-                    "confidence": next_step_data.get("confidence", 0.8),
-                    "status": next_step_data.get("status", "continue"),
-                    "summary": f"逐步诊断开始：{next_step_data.get('analysis', '')[:50]}..."
+                    "type": "manual_suggestion",
+                    "analysis": operation_suggestion,
+                    "step": {"description": operation_suggestion},
+                    "confidence": 0.8,
+                    "status": "manual_required",
+                    "summary": f"需要人工操作: {operation_suggestion[:50]}..."
                 }
-            else:
-                # 后续诊断，基于上一步的执行结果
-                # 检索相关知识库
-                knowledge_results = await self._retrieve_diagnosis_knowledge(problem_description)
-                context["knowledge_base_results"] = knowledge_results
-                
-                next_step_data = await self.llm_service.generate_next_step(
-                    problem_description=problem_description,
-                    context=context
-                )
-                
-                # 检查是否需要自动调用接口
-                auto_execution_result = await self._auto_execute_step_if_needed(
-                    next_step_data, problem_description, context
-                )
-                
-                if auto_execution_result:
-                    return auto_execution_result
-                
-                return {
-                    "type": "next_step",
-                    "analysis": next_step_data.get("analysis", ""), 
-                    "step": next_step_data.get("next_step", {}),
-                    "confidence": next_step_data.get("confidence", 0.8),
-                    "status": next_step_data.get("status", "continue"),
-                    "summary": f"基于执行结果的下一步：{next_step_data.get('analysis', '')[:50]}..."
-                }
+            
+            api_identifier = stage2_result.get("api_identifier")
+            automation_support = stage2_result.get("automation_support")
+            logger.info(
+                "✅ [阶段2] 完成 - 找到接口映射",
+                api=api_identifier,
+                automation=automation_support
+            )
+            
+            # ========== 阶段3: 执行决策 ==========
+            logger.info("⚙️ [阶段3] 执行决策 - 判断自动化级别")
+            stage3_result = await self._stage3_execution_decision(
+                api_identifier,
+                automation_support,
+                stage2_result,
+                problem_description,
+                context
+            )
+            
+            logger.info(
+                "✅ [阶段3] 完成 - 执行决策",
+                decision=stage3_result.get("type")
+            )
+            
+            return stage3_result
                 
         except Exception as e:
-            logger.error("Collaborative diagnosis failed", error=str(e))
-            # 返回错误信息
+            logger.error("三阶段诊断失败", error=str(e))
             return {
                 "type": "error",
                 "analysis": f"诊断过程出现错误: {str(e)}",
