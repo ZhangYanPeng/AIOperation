@@ -11,7 +11,7 @@ class DatabaseSettings(BaseSettings):
     """数据库配置"""
     model_config = SettingsConfigDict(env_prefix="DATABASE_")
     
-    url: str = Field(default="postgresql+asyncpg://user:pass@localhost:5432/diagnosis")
+    url: str = Field(default="sqlite+aiosqlite:///./diagnosis.db")
     pool_size: int = Field(default=20)
     max_overflow: int = Field(default=10)
     echo: bool = Field(default=False)

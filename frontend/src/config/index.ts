@@ -20,9 +20,8 @@ const getConfig = (): AppConfig => {
   const isDevelopment = process.env.NODE_ENV === 'development';
   
   // API服务配置
-  const apiBaseURL = isDevelopment 
-    ? '/api/v1'  // 开发环境使用相对路径，通过package.json的proxy代理到后端
-    : (process.env.REACT_APP_API_URL || 'http://localhost:8000/api/v1');
+  // 为了支持SSE流式传输，即使在开发环境也直接连接后端，不经过CRA的proxy（因为proxy会缓冲SSE响应）
+  const apiBaseURL = process.env.REACT_APP_API_URL || 'http://localhost:8000/api/v1';
   
   const wsBaseURL = process.env.REACT_APP_WS_URL || 'ws://localhost:8000/api/v1/ws';
   const apiTimeout = parseInt(process.env.REACT_APP_API_TIMEOUT || '300000'); // 默认5分钟

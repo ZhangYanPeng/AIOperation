@@ -14,15 +14,25 @@ from datetime import datetime
 from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.feature_extraction.text import TfidfVectorizer
 
-# 使用SimpleElasticsearchClient（统一客户端）
-import sys
-sys.path.append('.')
-from elasticsearch_simple_client import get_elasticsearch_client
-ES_CLIENT_TYPE = "simple"
-
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
+
+# 使用SimpleElasticsearchClient（统一客户端）
+import sys
+import os
+# 添加项目根目录到Python路径
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../../'))
+sys.path.insert(0, project_root)
+try:
+    from elasticsearch_simple_client import get_elasticsearch_client
+    ES_CLIENT_TYPE = "simple"
+except Exception as e:
+    # 如果导入失败，使用mock客户端
+    print(f"无法导入elasticsearch_simple_client: {e}，使用mock客户端")
+    async def get_elasticsearch_client():
+        return None
+    ES_CLIENT_TYPE = "mock"
 
 
 class SimilarityMetric(str, Enum):
@@ -206,9 +216,20 @@ class EnhancedVectorService:
         threshold: float = 0.0,
         similarity_metric: SimilarityMetric = SimilarityMetric.HYBRID,
         filters: Optional[Dict[str, Any]] = None,
-        include_relationships: bool = True
+        include_relationships: bool = True,
+        tags: Optional[List[str]] = None
     ) -> List[SearchResult]:
-        """增强搜索功能"""
+        """增强搜索功能
+        
+        Args:
+            query: 查询字符串
+            top_k: 返回结果数量
+            threshold: 最低分数阈值
+            similarity_metric: 相似度计算方法
+            filters: 其他过滤条件
+            include_relationships: 是否包含关系
+            tags: 标签过滤列表（新增）
+        """
         await self.initialize()
         
         try:
@@ -216,12 +237,22 @@ class EnhancedVectorService:
                 logger.error("Elasticsearch client not initialized")
                 return []
             
-            # 使用Elasticsearch进行搜索
-            es_results = await self.es_client.search_similar(
-                query=query,
-                max_results=top_k * 2,
-                min_score=threshold
-            )
+            # 使用Elasticsearch进行搜索（带标签过滤）
+            if tags:
+                # 使用标签过滤搜索
+                es_results = await self.search_by_tags(
+                    query=query,
+                    tags=tags,
+                    max_results=top_k * 2,
+                    min_score=threshold
+                )
+            else:
+                # 常规搜索
+                es_results = await self.es_client.search_similar(
+                    query=query,
+                    max_results=top_k * 2,
+                    min_score=threshold
+                )
             
             # 转换为增强搜索结果
             enhanced_results = []
@@ -271,6 +302,96 @@ class EnhancedVectorService:
             
         except Exception as e:
             logger.error("Enhanced search failed", error=str(e))
+            return []
+    
+    async def search_by_tags(
+        self,
+        query: str,
+        tags: List[str],
+        max_results: int = 20,
+        min_score: float = 0.0
+    ) -> List[Dict[str, Any]]:
+        """基于标签过滤的搜索
+        
+        Args:
+            query: 查询字符串
+            tags: 标签列表
+            max_results: 最大结果数
+            min_score: 最低分数
+        
+        Returns:
+            搜索结果列表
+        """
+        try:
+            if not self.es_client or not self.es_client.client:
+                logger.error("Elasticsearch client not initialized")
+                return []
+            
+            # 构建带标签过滤的查询
+            search_body = {
+                "query": {
+                    "bool": {
+                        "must": [
+                            {
+                                "multi_match": {
+                                    "query": query,
+                                    "fields": ["title^2", "content", "filename"],
+                                    "type": "best_fields"
+                                }
+                            }
+                        ],
+                        "filter": [
+                            {
+                                "terms": {
+                                    "tags": tags
+                                }
+                            }
+                        ]
+                    }
+                },
+                "size": max_results,
+                "min_score": min_score,
+                "_source": {
+                    "excludes": ["embedding_vector"]
+                }
+            }
+            
+            logger.info(
+                "Searching with tag filter",
+                query=query,
+                tags=tags,
+                max_results=max_results
+            )
+            
+            response = await self.es_client.client.search(
+                index=self.es_client.index_name,
+                **search_body
+            )
+            
+            results = []
+            for hit in response["hits"]["hits"]:
+                source = hit["_source"]
+                results.append({
+                    "id": hit["_id"],
+                    "content": source.get("content", ""),
+                    "similarity_score": hit["_score"],
+                    "filename": source.get("filename", ""),
+                    "title": source.get("title", ""),
+                    "category": source.get("category", ""),
+                    "tags": source.get("tags", []),
+                    "upload_time": source.get("upload_time", "")
+                })
+            
+            logger.info(
+                "Tag-filtered search completed",
+                results_count=len(results),
+                tags=tags
+            )
+            
+            return results
+            
+        except Exception as e:
+            logger.error("Tag-filtered search failed", error=str(e), tags=tags)
             return []
     
     async def add_document(

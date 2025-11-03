@@ -1207,6 +1207,11 @@ async def stream_diagnosis_chat(session_id: str, request: StreamChatRequest):
             print(f"📝 用户消息: {request.message}")
             print()
             
+            # 立即发送初始心跳，确保FastAPI开始流式传输
+            yield ": heartbeat\n\n"
+            yield f"event: thinking\n"
+            yield f"data: {json.dumps({'status': 'initializing', 'message': '正在初始化诊断系统...', 'progress': 5}, ensure_ascii=False)}\n\n"
+            
             try:
                 # 导入智能体协调器
                 from agents.coordinator import get_agent_coordinator
@@ -1215,6 +1220,10 @@ async def stream_diagnosis_chat(session_id: str, request: StreamChatRequest):
                 coordinator = get_agent_coordinator()
                 
                 print(f"✅ 智能体协调器加载成功")
+                
+                # 发送协调器就绪事件
+                yield f"event: thinking\n"
+                yield f"data: {json.dumps({'status': 'ready', 'message': '诊断系统已就绪', 'progress': 8}, ensure_ascii=False)}\n\n"
                 
                 # 使用协调器处理消息
                 async for event in coordinator.stream_process_user_message(
@@ -1476,8 +1485,9 @@ async def stream_diagnosis_chat(session_id: str, request: StreamChatRequest):
         generate_stream(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",  # 禁用nginx缓冲
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Headers": "*",
             "Access-Control-Allow-Methods": "*"

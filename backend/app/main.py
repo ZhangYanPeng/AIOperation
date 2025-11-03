@@ -30,15 +30,18 @@ async def lifespan(app: FastAPI):
     # 启动时执行
     logger.info("Starting AI Operation System...")
     
-    # 初始化数据库
-    await init_db()
+    # ⚠️ 禁用数据库初始化，系统使用 Elasticsearch 作为主存储
+    # await init_db()
+    logger.info("⚠️ 跳过 PostgreSQL/SQLite 数据库初始化，使用 Elasticsearch 作为主存储")
     
     # 初始化Redis
-    await init_redis()
+    # await init_redis()
+    logger.info("⚠️ 跳过 Redis 初始化")
     
     # 初始化Kafka
-    if settings.kafka:
-        await init_kafka()
+    # if settings.kafka:
+    #     await init_kafka()
+    logger.info("⚠️ 跳过 Kafka 初始化")
     
     logger.info("AI Operation System started successfully")
     
@@ -48,14 +51,14 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down AI Operation System...")
     
     # 关闭数据库连接
-    await close_db()
+    # await close_db()
     
     # 关闭Redis连接
-    await close_redis()
+    # await close_redis()
     
     # 关闭Kafka连接
-    if settings.kafka:
-        await close_kafka()
+    # if settings.kafka:
+    #     await close_kafka()
     
     logger.info("AI Operation System shutdown complete")
 
@@ -97,29 +100,32 @@ def setup_middleware(app: FastAPI) -> None:
         allow_headers=["*"],
     )
     
-    # 信任主机中间件
-    if not settings.debug:
-        app.add_middleware(
-            TrustedHostMiddleware,
-            allowed_hosts=["localhost", "127.0.0.1", "*.aioperation.com"]
-        )
-    
-    # 添加新的性能监控中间件
-    app.add_middleware(metrics_middleware.__class__, collector=metrics_middleware.collector)
-    app.add_middleware(health_check_middleware.__class__, collector=health_check_middleware.collector)
-    
-    # 添加限流中间件
-    if settings.security.rate_limit_enabled:
-        app.add_middleware(rate_limit_middleware.__class__)
-    
-    # 添加日志中间件
-    app.add_middleware(logging_middleware.__class__)
-    
-    # 添加安全中间件
-    app.add_middleware(security_middleware.__class__)
-    
-    # 添加错误处理中间件
-    app.add_middleware(error_handler_middleware.__class__)
+    # ⚠️ 临时禁用所有其他中间件，排查问题
+    # # 信任主机中间件
+    # if not settings.debug:
+    #     app.add_middleware(
+    #         TrustedHostMiddleware,
+    #         allowed_hosts=["localhost", "127.0.0.1", "*.aioperation.com"]
+    #     )
+    # 
+    # # 添加新的性能监控中间件
+    # app.add_middleware(metrics_middleware.__class__, collector=metrics_middleware.collector)
+    # # ⚠️ 禁用 HealthCheckMiddleware（它会尝试检查 Redis 和数据库）
+    # # app.add_middleware(health_check_middleware.__class__, collector=health_check_middleware.collector)
+    # 
+    # # 添加限流中间件
+    # # ⚠️ 禁用限流中间件（需要 Redis）
+    # # if settings.security.rate_limit_enabled:
+    # #     app.add_middleware(rate_limit_middleware.__class__)
+    # 
+    # # 添加日志中间件
+    # app.add_middleware(logging_middleware.__class__)
+    # 
+    # # 添加安全中间件
+    # app.add_middleware(security_middleware.__class__)
+    # 
+    # # 添加错误处理中间件
+    # app.add_middleware(error_handler_middleware.__class__)
     
     # 请求日志中间件
     @app.middleware("http")

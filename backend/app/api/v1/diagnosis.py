@@ -3,7 +3,7 @@
 集成多智能体协调器和问题分类功能
 """
 from typing import Optional, Dict, Any, AsyncGenerator
-from fastapi import APIRouter, HTTPException, Query, Depends
+from fastapi import APIRouter, HTTPException, Query, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 import json
@@ -19,7 +19,7 @@ coordinator = get_agent_coordinator()
 
 # 请求和响应模型
 class CreateSessionRequest(BaseModel):
-    problem_description: str = Field(..., min_length=1, max_length=1000, description="问题描述")
+    problem_description: str = Field(..., description="问题描述")
     initial_context: Optional[Dict[str, Any]] = Field(None, description="初始上下文")
 
 class SessionResponse(BaseModel):
@@ -56,23 +56,36 @@ async def get_diagnosis_sessions(
         size=size
     )
 
-@router.post("/sessions", response_model=SessionResponse)
-async def create_diagnosis_session(request: CreateSessionRequest):
-    """创建新的诊断会话"""
-    session_id = str(uuid.uuid4())
-    current_time = datetime.now().isoformat()
-    
-    # 记录会话创建
-    logger.info(f"Created diagnosis session: {session_id}")
-    logger.info(f"Problem description: {request.problem_description}")
-    
-    return SessionResponse(
-        id=session_id,
-        problem_description=request.problem_description,
-        status="active",
-        created_at=current_time,
-        updated_at=current_time
-    )
+@router.post("/sessions")
+async def create_diagnosis_session(request: Request):
+    """创建新的诊断会话 - 最简单版本"""
+    try:
+        # 直接读取 JSON body
+        body = await request.json()
+        logger.info(f"收到创建会话请求: {body}")
+        
+        session_id = str(uuid.uuid4())
+        current_time = datetime.now().isoformat()
+        
+        problem_description = body.get("problem_description", "")
+        
+        # 记录会话创建
+        logger.info(f"Created diagnosis session: {session_id}")
+        logger.info(f"Problem description: {problem_description}")
+        
+        return {
+            "id": session_id,
+            "problem_description": problem_description,
+            "status": "active",
+            "created_at": current_time,
+            "updated_at": current_time
+        }
+    except Exception as e:
+        logger.error(f"创建会话失败: {e}", exc_info=True)
+        return {
+            "error": str(e),
+            "status": "error"
+        }
 
 @router.get("/sessions/{session_id}")
 async def get_diagnosis_session(session_id: str):
@@ -97,29 +110,42 @@ async def stream_diagnosis_chat(session_id: str, request: StreamChatRequest):
             logger.info(f"Starting stream diagnosis for session {session_id}")
             logger.info(f"User message: {request.message}")
             
-            # 发送初始心跳
+            # 发送初始心跳 - 立即刷新
             yield ": heartbeat\n\n"
             
             # 使用协调器处理消息，包含问题分类步骤
+            chunk_count = 0
             async for chunk in coordinator.stream_process_user_message(
                 session_id=session_id,
                 user_message=request.message,
                 message_type="diagnosis_request",
                 context=request.context
             ):
+                chunk_count += 1
                 # 格式化为SSE格式
                 event_type = chunk.get('type', 'message')
                 
-                # 发送事件类型
-                yield f"event: {event_type}\n"
+                # 详细记录每个chunk
+                logger.info(
+                    f"📤 [API] 准备发送SSE事件 #{chunk_count}",
+                    event_type=event_type,
+                    chunk_keys=list(chunk.keys()),
+                    session_id=session_id
+                )
+                print(f"📤 [API] 即将yield SSE事件 #{chunk_count}: {event_type}")
                 
-                # 发送数据
-                yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                # 发送事件类型和数据（一次性yield完整的SSE消息）
+                data_json = json.dumps(chunk, ensure_ascii=False)
+                sse_message = f"event: {event_type}\ndata: {data_json}\n\n"
+                
+                print(f"📨 [API] SSE消息内容: {sse_message[:200]}...")
+                yield sse_message
+                print(f"✅ [API] SSE事件已yield: {event_type}")
                 
                 # 特别记录分类事件
                 if event_type == 'classification':
-                    logger.info(f"Problem classified: {chunk.get('diagnosis_type')}") 
-                    logger.info(f"Classification confidence: {chunk.get('confidence')}")
+                    logger.info(f"✅ [API] 分类事件已发送: {chunk.get('diagnosis_type')}") 
+                    logger.info(f"✅ [API] 分类置信度: {chunk.get('confidence')}")
                     
             # 发送完成信号
             yield "event: done\n"

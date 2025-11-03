@@ -170,6 +170,8 @@ export const diagnosisService = {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',  // 明确指定接收SSE流
+        'Cache-Control': 'no-cache',     // 禁用缓存
       },
       body: JSON.stringify(data),
     };

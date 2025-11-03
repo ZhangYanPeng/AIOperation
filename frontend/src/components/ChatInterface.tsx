@@ -243,7 +243,18 @@ ${nextStep.command}
   
   // 执行自动API调用（新版本）
   const executeAutoApiCall = async (nextStep: any, messageId: string) => {
+    console.log('🚀 [executeAutoApiCall] 开始自动执行');
+    console.log('🚀 [executeAutoApiCall] nextStep:', nextStep);
+    console.log('🚀 [executeAutoApiCall] messageId:', messageId);
+    
     const apiCall = nextStep.api_call;
+    
+    if (!apiCall) {
+      console.error('❌ [executeAutoApiCall] api_call 为空,放弃执行');
+      return;
+    }
+    
+    console.log('📊 [executeAutoApiCall] api_call:', apiCall);
     
     // 显示执行状态
     const executionStatusMessage: Message = {
@@ -268,8 +279,10 @@ ${JSON.stringify(apiCall.payload, null, 2)}
     setMessages(prev => [...prev, executionStatusMessage]);
     
     try {
+      console.log('🎯 [executeAutoApiCall] 开始调用callRealAPI');
       // 执行API调用
       const executionResult = await callRealAPI(apiCall);
+      console.log('✅ [executeAutoApiCall] callRealAPI返回结果:', executionResult);
       
       // 显示执行结果
       const executionResultMessage: Message = {
@@ -291,13 +304,15 @@ ${JSON.stringify(executionResult, null, 2)}
       
       setMessages(prev => [...prev, executionResultMessage]);
       
+      console.log('🔄 [executeAutoApiCall] 准备反馈执行结果');
       // 自动反馈执行结果给AI进行后续分析
       setTimeout(() => {
+        console.log('🔄 [executeAutoApiCall] 开始调用handleAutoFeedback');
         handleAutoFeedback(executionResult, { next_step: nextStep });
       }, 1000);
       
     } catch (error) {
-      console.error('❌ API调用执行失败:', error);
+      console.error('❌ [executeAutoApiCall] API调用执行失败:', error);
       
       const errorMessage: Message = {
         id: `execution-error-${Date.now()}`,
@@ -429,16 +444,18 @@ ${JSON.stringify(executionResult, null, 2)}
   
   // 自动反馈执行结果
   const handleAutoFeedback = async (executionResult: any, originalDiagnosis: any) => {
-    console.log('🔄 自动反馈执行结果');
+    console.log('🔄 [handleAutoFeedback] 开始自动反馈执行结果');
+    console.log('🔄 [handleAutoFeedback] executionResult:', executionResult);
+    console.log('🔄 [handleAutoFeedback] originalDiagnosis:', originalDiagnosis);
     
     if (!session) {
-      console.error('❌ 无法反馈，缺少会话信息');
+      console.error('❌ [handleAutoFeedback] 无法反馈，缺少会话信息');
       return;
     }
     
     const feedbackContent = `执行结果反馈：
 
-原始诊断：${originalDiagnosis.analysis}
+原始诊断：${originalDiagnosis.analysis || '无'}
 
 执行结果：
 ${JSON.stringify(executionResult, null, 2)}
@@ -449,11 +466,14 @@ ${JSON.stringify(executionResult, null, 2)}
       // 发送反馈给AI - 直接调用现有的流式发送逻辑
       const sessionId = session.id || session.session_id;
       if (!sessionId) {
-        console.error('❌ 无法发送反馈，会话 ID 为空');
+        console.error('❌ [handleAutoFeedback] 无法发送反馈，会话 ID 为空');
         return;
       }
       
-      console.log('🔄 正在发送执行结果反馈给AI...');
+      console.log('🔄 [handleAutoFeedback] 正在发送执行结果反馈给AI...');
+      console.log('🔄 [handleAutoFeedback] session_id:', sessionId);
+      console.log('🔄 [handleAutoFeedback] message_type: execution_result');
+      console.log('🔄 [handleAutoFeedback] execution_data:', executionResult);
       
       // 直接调用 diagnosisService.streamChat
       const request: StreamChatRequest = {
@@ -466,6 +486,8 @@ ${JSON.stringify(executionResult, null, 2)}
           original_diagnosis: originalDiagnosis
         }
       };
+      
+      console.log('📦 [handleAutoFeedback] 请求包:', JSON.stringify(request, null, 2));
       
       // 显示反馈状态
       const feedbackStatusMessage: Message = {
@@ -984,7 +1006,7 @@ ${JSON.stringify(executionResult, null, 2)}
         noDataTimeout = setTimeout(() => {
           console.log('⏰ 流式响应超时，强制结束');
           streamCompleted = true;
-        }, 300000);  // 5分钟超时（适配LLM响应时间）
+        }, 600000);  // 10分钟超时（适配Ollama首次加载模型的时间）
       };
       
       resetTimeout();  // 初始设置超时
@@ -1265,6 +1287,10 @@ ${event.message || ''}`;
 
                 case 'next_step':
                     console.log('🎯 收到下一步建议:', event.analysis, event.next_step?.description);
+                    console.log('🔍 next_step事件完整数据:', JSON.stringify(event, null, 2));
+                    console.log('🔍 next_step.execution_type:', event.next_step?.execution_type);
+                    console.log('🔍 next_step.api_call:', event.next_step?.api_call);
+                    
                     // 根据逐步引导式诊断架构，显示下一步具体操作
                     const nextStepContent = formatNextStepContent(event);
                     
@@ -1296,12 +1322,20 @@ ${event.message || ''}`;
                     // 检查是否需要自动执行
                     if (event.next_step?.execution_type === 'auto' && event.next_step?.api_call) {
                       console.log('📍 检测到自动执行API调用，将在complete事件后触发');
+                      console.log('📍 API调用详情:', event.next_step.api_call);
                       // 存储自动执行信息以供后续使用
                       pendingAutoExecution.current = {
                         nextStep: event.next_step,
                         messageId: currentStreamingMessageId,
                         timestamp: Date.now()
                       };
+                    } else {
+                      console.log('❌ 不需要自动执行：');
+                      console.log('  - execution_type:', event.next_step?.execution_type);
+                      console.log('  - api_call 存在:', !!event.next_step?.api_call);
+                      if (event.next_step?.api_call) {
+                        console.log('  - api_call 内容:', event.next_step.api_call);
+                      }
                     }
                     break;
                     
