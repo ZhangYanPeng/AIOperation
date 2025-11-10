@@ -1,0 +1,84 @@
+# 运维智能诊断系统 - 统一配置文件
+# 此文件定义系统默认配置，可通过环境变量覆盖
+
+# 应用基础配置
+application:
+  name: "运维智能诊断系统"
+  version: "1.0.0"
+  debug_mode: false
+  log_level: "INFO"
+  host: "0.0.0.0"
+  port: 8000
+  worker_count: 1
+
+# Elasticsearch配置
+elasticsearch:
+  url: "http://localhost:9200"
+  username: null
+  password: null
+  index_prefix: "ai_operation"
+  connection_timeout: 30
+  request_timeout: 60
+  ssl_verify: false
+  max_retries: 3
+
+# 缓存配置(Redis)
+cache:
+  url: "redis://localhost:6379/0"
+  password: null
+  max_connections: 20
+  decode_responses: true
+  connection_timeout: 5
+  socket_timeout: 5
+
+# AI服务配置
+ai_services:
+  base_url: "http://localhost:11434"
+  default_model: "qwen2:7b"
+  request_timeout: 120
+  max_retries: 3
+  temperature: 0.7
+  max_tokens: 2000
+  stream: true
+
+# 安全配置
+security:
+  jwt_secret_key: "change-this-secret-key-in-production"
+  jwt_algorithm: "HS256"
+  token_expire_minutes: 60
+  cors_origins:
+    - "http://localhost:3000"
+    - "http://localhost:8000"
+  rate_limit_per_minute: 60
+
+# 监控配置
+monitoring:
+  enable_metrics: true
+  metrics_port: 9090
+  health_check_interval: 30
+  log_requests: true
+
+# 文件存储配置
+file_storage:
+  upload_dir: "./uploads"
+  knowledge_base_dir: "./knowledge_base"
+  max_file_size_mb: 50
+  allowed_extensions:
+    - ".md"
+    - ".txt"
+    - ".docx"
+    - ".pdf"
+    - ".xlsx"
+
+# 知识库配置
+knowledge:
+  chunk_size: 1000
+  overlap: 200
+  max_search_results: 10
+  similarity_threshold: 0.7
+
+# 会话配置
+session:
+  timeout: 1800
+  max_turns: 20
+  max_concurrent: 100

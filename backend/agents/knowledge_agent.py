@@ -3,7 +3,7 @@
 负责知识检索、匹配和推荐
 """
 import os
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Union
 import json
 import re
 from agents.base_agent import BaseAgent, AgentRole, AgentMessage, AgentTask, MessagePriority
@@ -105,8 +105,11 @@ class KnowledgeAgent(BaseAgent):
         # 获取向量服务
         if not self.vector_service:
             try:
-                self.vector_service = await get_vector_service()
-                logger.info("Vector service initialized successfully")
+                if get_vector_service:
+                    self.vector_service = await get_vector_service()
+                    logger.info("Vector service initialized successfully")
+                else:
+                    raise Exception("Vector service is disabled")
             except Exception as e:
                 logger.error("Failed to initialize vector service", error=str(e))
                 return await self.send_message(
@@ -118,19 +121,25 @@ class KnowledgeAgent(BaseAgent):
         
         try:
             # 语义检索
-            search_results = await self.vector_service.search(
-                query=query,
-                top_k=10,
-                threshold=0.7,
-                filters={"category": "troubleshooting"}
-            )
+            if self.vector_service:
+                search_results = await self.vector_service.search(
+                    query=query,
+                    top_k=10,
+                    threshold=0.7,
+                    filters={"category": "troubleshooting"}
+                )
+            else:
+                search_results = []
             
             # 上下文关联检索
             contextual_results = await self._contextual_search(query, context)
             
+            # 统一转换为字典格式
+            normalized_results = self._normalize_search_results(search_results + contextual_results)
+            
             # 相关性评分和排序
             ranked_results = await self._rank_knowledge_results(
-                search_results + contextual_results,
+                normalized_results,
                 query,
                 context
             )
@@ -165,21 +174,27 @@ class KnowledgeAgent(BaseAgent):
         
         try:
             # 查找接口文档
-            interface_docs = await self.vector_service.search(
-                query=interface_name,
-                top_k=5,
-                filters={"category": "interfaces"}
-            )
+            if self.vector_service:
+                interface_docs = await self.vector_service.search(
+                    query=interface_name,
+                    top_k=5,
+                    filters={"category": "interfaces"}
+                )
+            else:
+                interface_docs = []
             
             if interface_docs:
+                # 统一转换为字典格式
+                normalized_docs = self._normalize_search_results(interface_docs)
+                
                 # 解析接口文档
-                parsed_docs = await self._parse_interface_docs(interface_docs[0])
+                parsed_docs = await self._parse_interface_docs(normalized_docs[0])
                 
                 response_content = f"找到接口文档：{interface_name}"
                 response_metadata = {
                     "interface_spec": parsed_docs,
                     "available": True,
-                    "source_document": interface_docs[0].get("metadata", {})
+                    "source_document": normalized_docs[0].get("metadata", {})
                 }
             else:
                 response_content = f"未找到接口文档：{interface_name}"
@@ -212,14 +227,20 @@ class KnowledgeAgent(BaseAgent):
         
         try:
             # 搜索相似案例
-            case_results = await self.vector_service.search(
-                query=query,
-                top_k=5,
-                filters={"category": "case_studies"}
-            )
+            if self.vector_service:
+                case_results = await self.vector_service.search(
+                    query=query,
+                    top_k=5,
+                    filters={"category": "case_studies"}
+                )
+            else:
+                case_results = []
+            
+            # 统一转换为字典格式
+            normalized_cases = self._normalize_search_results(case_results)
             
             # 根据问题类型和上下文筛选案例
-            filtered_cases = await self._filter_cases_by_context(case_results, context)
+            filtered_cases = await self._filter_cases_by_context(normalized_cases, context)
             
             response_content = self._format_case_results(filtered_cases)
             response_metadata = {
@@ -281,6 +302,34 @@ class KnowledgeAgent(BaseAgent):
                 metadata={"error": str(e), "feedback_recorded": False}
             )
     
+    def _normalize_search_results(self, results: List[Union[Dict, Any]]) -> List[Dict]:
+        """统一搜索结果格式为字典列表"""
+        normalized = []
+        
+        for result in results:
+            # 如果已经是字典，直接使用
+            if isinstance(result, dict):
+                normalized.append(result)
+            # 如果是 Pydantic 模型
+            elif hasattr(result, 'model_dump'):
+                normalized.append(result.model_dump())
+            elif hasattr(result, 'dict'):
+                normalized.append(result.dict())
+            # 如果是其他对象，尝试转换
+            elif hasattr(result, '__dict__'):
+                normalized.append({
+                    "score": getattr(result, 'score', 0.0),
+                    "content": getattr(result, 'content', ''),
+                    "metadata": getattr(result, 'metadata', {}),
+                    "id": getattr(result, 'id', getattr(result, 'document_id', '')),
+                    "filename": getattr(result, 'filename', ''),
+                    "chunk_id": getattr(result, 'chunk_id', '')
+                })
+            else:
+                logger.warning(f"无法转换搜索结果类型: {type(result)}")
+        
+        return normalized
+    
     async def _contextual_search(self, query: str, context: Dict[str, Any]) -> List[Dict]:
         """上下文关联检索"""
         # 提取上下文关键信息
@@ -296,13 +345,17 @@ class KnowledgeAgent(BaseAgent):
         
         try:
             # 执行上下文检索
-            contextual_results = await self.vector_service.search(
-                query=enhanced_query,
-                top_k=5,
-                threshold=0.6
-            )
-            
-            return contextual_results
+            if self.vector_service:
+                contextual_results = await self.vector_service.search(
+                    query=enhanced_query,
+                    top_k=5,
+                    threshold=0.6
+                )
+                
+                # 统一转换为字典格式
+                return self._normalize_search_results(contextual_results)
+            else:
+                return []
         except Exception as e:
             logger.warning("Contextual search failed", error=str(e))
             return []
@@ -317,6 +370,11 @@ class KnowledgeAgent(BaseAgent):
         ranked_results = []
         
         for result in results:
+            # 确保 result 是字典类型
+            if not isinstance(result, dict):
+                logger.warning(f"跳过非字典类型的结果: {type(result)}")
+                continue
+            
             score = result.get("score", 0.0)
             content = result.get("content", "")
             metadata = result.get("metadata", {})
@@ -571,22 +629,28 @@ class KnowledgeAgent(BaseAgent):
         category = input_data.get("category", "")
         top_k = input_data.get("top_k", 10)
         
-        if not self.vector_service:
+        if not self.vector_service and get_vector_service:
             self.vector_service = await get_vector_service()
         
         filters = {}
         if category:
             filters["category"] = category
         
-        results = await self.vector_service.search(
-            query=query,
-            top_k=top_k,
-            filters=filters
-        )
+        if self.vector_service:
+            results = await self.vector_service.search(
+                query=query,
+                top_k=top_k,
+                filters=filters
+            )
+            
+            # 统一转换为字典格式
+            normalized_results = self._normalize_search_results(results)
+        else:
+            normalized_results = []
         
         return {
-            "results": results,
-            "total_count": len(results),
+            "results": normalized_results,
+            "total_count": len(normalized_results),
             "query": query,
             "category": category
         }
@@ -596,28 +660,31 @@ class KnowledgeAgent(BaseAgent):
         input_data = task.input_data
         interface_name = input_data.get("interface_name", "")
         
-        if not self.vector_service:
+        if not self.vector_service and get_vector_service:
             self.vector_service = await get_vector_service()
         
-        results = await self.vector_service.search(
-            query=interface_name,
-            top_k=5,
-            filters={"category": "interfaces"}
-        )
+        if self.vector_service:
+            results = await self.vector_service.search(
+                query=interface_name,
+                top_k=5,
+                filters={"category": "interfaces"}
+            )
+            
+            if results:
+                # 统一转换为字典格式
+                normalized_results = self._normalize_search_results(results)
+                interface_spec = await self._parse_interface_docs(normalized_results[0])
+                return {
+                    "interface_spec": interface_spec,
+                    "available": True,
+                    "source_document": normalized_results[0]
+                }
         
-        if results:
-            interface_spec = await self._parse_interface_docs(results[0])
-            return {
-                "interface_spec": interface_spec,
-                "available": True,
-                "source_document": results[0]
-            }
-        else:
-            return {
-                "interface_spec": None,
-                "available": False,
-                "message": f"Interface {interface_name} not found"
-            }
+        return {
+            "interface_spec": None,
+            "available": False,
+            "message": f"Interface {interface_name} not found"
+        }
     
     async def _recommend_cases_task(self, task: AgentTask) -> Dict[str, Any]:
         """推荐案例任务"""
@@ -625,22 +692,29 @@ class KnowledgeAgent(BaseAgent):
         problem_description = input_data.get("problem_description", "")
         context = input_data.get("context", {})
         
-        if not self.vector_service:
+        if not self.vector_service and get_vector_service:
             self.vector_service = await get_vector_service()
         
-        # 搜索相似案例
-        case_results = await self.vector_service.search(
-            query=problem_description,
-            top_k=10,
-            filters={"category": "case_studies"}
-        )
-        
-        # 根据上下文筛选
-        filtered_cases = await self._filter_cases_by_context(case_results, context)
+        if self.vector_service:
+            # 搜索相似案例
+            case_results = await self.vector_service.search(
+                query=problem_description,
+                top_k=10,
+                filters={"category": "case_studies"}
+            )
+            
+            # 统一转换为字典格式
+            normalized_cases = self._normalize_search_results(case_results)
+            
+            # 根据上下文筛选
+            filtered_cases = await self._filter_cases_by_context(normalized_cases, context)
+        else:
+            normalized_cases = []
+            filtered_cases = []
         
         return {
             "recommended_cases": filtered_cases[:5],
-            "total_cases_found": len(case_results),
+            "total_cases_found": len(normalized_cases),
             "filtered_count": len(filtered_cases)
         }
     

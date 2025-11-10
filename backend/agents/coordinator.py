@@ -31,6 +31,39 @@ class AgentCoordinator:
         print(f"✅ ===== 智能体协调器初始化完成，共 {len(self.agents)} 个智能体 =====")
         print()
     
+    async def _call_agent_with_heartbeat(
+        self,
+        agent,
+        message,
+        heartbeat_interval: float = 2.0,
+        heartbeat_message: str = "正在处理..."
+    ):
+        """
+        调用智能体并在等待期间发送心跳
+        返回: (response, heartbeat_events)
+        """
+        task = asyncio.create_task(agent.process_message(message))
+        heartbeat_events = []
+        heartbeat_count = 0
+        
+        while not task.done():
+            try:
+                # 等待一小段时间
+                await asyncio.wait_for(asyncio.shield(task), timeout=heartbeat_interval)
+                break
+            except asyncio.TimeoutError:
+                # 超时后记录心跳事件
+                heartbeat_count += 1
+                heartbeat_events.append({
+                    "type": "heartbeat",
+                    "message": f"{heartbeat_message} ({heartbeat_count * heartbeat_interval:.0f}s)",
+                    "elapsed": heartbeat_count * heartbeat_interval
+                })
+        
+        # 返回任务结果和心跳事件
+        response = await task
+        return response, heartbeat_events
+    
     def _init_agents(self):
         """初始化智能体"""
         logger.info("🚀 [协调器] 开始初始化智能体...")
@@ -204,6 +237,16 @@ class AgentCoordinator:
         
         if analysis_agent:
             try:
+                # 推送调用智能体的状态到前端
+                yield {
+                    "type": "agent_call",
+                    "agent_id": "analysis_agent",
+                    "agent_name": "数据分析专家",
+                    "action": "问题分类",
+                    "message": "正在调用分析智能体进行问题分类...",
+                    "progress": 25
+                }
+                
                 # 创建问题分类消息
                 classification_message = AgentMessage(
                     id=f"classification_{session_id}",
@@ -234,7 +277,34 @@ class AgentCoordinator:
                     message_type="problem_classification",
                     session_id=session_id
                 )
-                classification_response = await analysis_agent.process_message(classification_message)
+                
+                # 在调用智能体前，先yield一个思考状态
+                yield {
+                    "type": "thinking",
+                    "status": "calling_llm",
+                    "message": "正在等待AI进行问题分类...",
+                    "progress": 28
+                }
+                
+                # 调用分析智能体（带心跳）
+                classification_response, heartbeats = await self._call_agent_with_heartbeat(
+                    analysis_agent,
+                    classification_message,
+                    heartbeat_interval=2.0,
+                    heartbeat_message="正在等待AI分类结果"
+                )
+                
+                # 发送所有的心跳事件
+                for hb in heartbeats:
+                    yield hb
+                
+                # 智能体调用完成后，立即yield状态更新
+                yield {
+                    "type": "thinking",
+                    "status": "classification_processing",
+                    "message": "问题分类结果已返回，正在处理...",
+                    "progress": 33
+                }
                 if classification_response and classification_response.metadata:
                     classification_result = classification_response.metadata.get("classification_result")
                     
@@ -244,6 +314,14 @@ class AgentCoordinator:
                         
                         logger.info(f"Problem classified as: {classification_result.get('diagnosis_type', 'unknown')}",
                                    confidence=classification_result.get("confidence", 0.0))
+                        
+                        # 推送分类结果状态
+                        yield {
+                            "type": "step_update",
+                            "step": "问题分类完成",
+                            "message": f"问题已分类为：{classification_result.get('diagnosis_type')}",
+                            "progress": 35
+                        }
                         
                         yield {
                             "type": "classification",
@@ -330,6 +408,13 @@ class AgentCoordinator:
                 )
                 
                 yield {
+                    "type": "step_update",
+                    "step": "确定诊断流程",
+                    "message": f"已确定诊断流程文档：{knowledge_doc}",
+                    "progress": 40
+                }
+                
+                yield {
                     "type": "thinking",
                     "status": "knowledge_identified",
                     "message": f"已确定诊断流程文档：{knowledge_doc}",
@@ -371,6 +456,16 @@ class AgentCoordinator:
                             else:
                                 knowledge_query = f"通用诊断 诊断流程 {problem_description}"
                         
+                        # 推送调用知识智能体状态
+                        yield {
+                            "type": "agent_call",
+                            "agent_id": "knowledge_agent",
+                            "agent_name": "知识专家",
+                            "action": "知识库查询",
+                            "message": "正在查询知识库获取诊断流程...",
+                            "progress": 45
+                        }
+                        
                         # 创建知识查询消息
                         knowledge_message = AgentMessage(
                             id=f"knowledge_query_{session_id}",
@@ -403,11 +498,30 @@ class AgentCoordinator:
                             query=knowledge_query,
                             session_id=session_id
                         )
-                        knowledge_response = await knowledge_agent.process_message(knowledge_message)
+                        
+                        # 调用知识智能体（带心跳）
+                        knowledge_response, heartbeats = await self._call_agent_with_heartbeat(
+                            knowledge_agent,
+                            knowledge_message,
+                            heartbeat_interval=2.0,
+                            heartbeat_message="正在查询知识库"
+                        )
+                        
+                        # 发送所有的心跳事件
+                        for hb in heartbeats:
+                            yield hb
                         if knowledge_response and knowledge_response.metadata:
                             knowledge_results = knowledge_response.metadata.get("search_results", [])
                             
                             logger.info(f"Found {len(knowledge_results)} knowledge documents for diagnosis")
+                            
+                            # 推送知识库查询结果
+                            yield {
+                                "type": "step_update",
+                                "step": "知识库查询完成",
+                                "message": f"已查找到 {len(knowledge_results)} 个相关知识文档",
+                                "progress": 55
+                            }
                             
                     except Exception as e:
                         logger.error(f"Knowledge query failed: {e}")
@@ -415,73 +529,127 @@ class AgentCoordinator:
             # 基于分类结果执行相应的诊断流程
             classification = self.session_contexts[session_id].get("classification", {})
             diagnosis_type = classification.get("diagnosis_type", "general_diagnosis")
+            knowledge_doc = classification.get("knowledge_doc")  # 从分类结果中获取明确指定的知识文档
             
             # 检查是否为网站访问故障诊断，且已找到相关知识库
             if diagnosis_type == "website_access":
-                # 优先查找网站访问诊断流程文档
-                for result in knowledge_results:
-                    metadata = result.get("metadata", {})
-                    title = metadata.get("title", "")
-                    if "website" in title.lower() or "网站" in title or "diagnosis_flow_website" in metadata.get("file_name", ""):
-                        # 找到了网站诊断流程文档，基于此文档执行结构化诊断
+                # 如果分类结果已明确指定知识文档，直接使用
+                if knowledge_doc:
+                    # 分类结果已明确指定文档，直接使用该文档
+                    title = knowledge_doc
+                    logger.info(
+                        "📚 [工作流] 使用分类结果中明确指定的知识文档",
+                        knowledge_doc=knowledge_doc,
+                        diagnosis_type=diagnosis_type,
+                        session_id=session_id
+                    )
+                else:
+                    # 如果没有明确指定，则从搜索结果中查找
+                    title = None
+                    for result in knowledge_results:
+                        metadata = result.get("metadata", {})
+                        result_title = metadata.get("title", "")
+                        if "website" in result_title.lower() or "网站" in result_title or "diagnosis_flow_website" in metadata.get("file_name", ""):
+                            title = result_title
+                            break
+                
+                # 如果找到了知识文档（不管是明确指定还是搜索找到的）
+                if title:
+                    # 推送读取知识文档状态
+                    yield {
+                        "type": "step_update",
+                        "step": "读取知识文档",
+                        "message": f"正在读取诊断流程文档：{title}",
+                        "progress": 60
+                    }
+                    
+                    # 读取知识库文档内容
+                    knowledge_content = await self._read_knowledge_document(title)
+                    
+                    if not knowledge_content:
+                        logger.warning(
+                            "⚠️ [工作流] 无法读取知识文档内容",
+                            knowledge_doc=title,
+                            session_id=session_id
+                        )
+                        # 如果读取失败，降级到通用流程
+                        title = None
+                    else:
+                        # 推送提取第一步的状态
                         yield {
-                            "type": "thinking",
-                            "status": "knowledge_found",
-                            "message": f"已找到网站访问故障诊断流程文档：{title}",
-                            "progress": 75
+                            "type": "step_update",
+                            "step": "提取诊断步骤",
+                            "message": "正在从知识文档中提取第一步诊断步骤...",
+                            "progress": 65
                         }
                         
-                        # 解析网站诊断的第一步
-                        parameters = classification.get("parameters", {})
-                        domain = parameters.get("domain", "unknown")
+                        # 使用 LLM 从知识文档中提取第一步
+                        first_step = await self._extract_first_step_from_knowledge(
+                            knowledge_content=knowledge_content,
+                            knowledge_doc=title,
+                            classification=classification,
+                            problem_description=problem_description
+                        )
                         
-                        # 基于知识库文档生成第一步建议
-                        yield {
-                            "type": "next_step",
-                            "analysis": f"📚 根据知识库《{title}》中的标准诊断流程，针对网站访问故障，需要按照以下步骤进行排查。\n\n当前要诊断的域名：{domain}\n\n第一步：域名解析验证 - 检查网站域名能否正确解析为IP地址，验证DNS服务是否正常工作。",
-                            "step": {
-                                "description": "第一步：域名解析验证",
-                                "command": json.dumps({
-                                    "method": "POST",
-                                    "endpoint": "/dns/resolve",
-                                    "payload": {
-                                        "domain": domain
-                                    }
-                                }),
-                                "execution_type": "auto",
-                                "tips": f"这是网站访问故障诊断的标准第一步。将查询域名 {domain} 的DNS解析记录，获取对应的IP地址列表。此步骤支持完全自动化执行，无需人工干预。",
-                                "step_info": {
-                                    "step_number": 1,
-                                    "name": "域名解析验证",
-                                    "source_doc": title,
-                                    "expected_result": "获得网站的主要IP地址，确认DNS解析服务正常"
-                                }
-                            },
-                            "confidence": 0.95,
-                            "status": "continue",
-                            "knowledge_driven": True,
-                            "session_context": {
-                                "step_count": 1,
-                                "original_problem": problem_description,
-                                "classification": classification
+                        if not first_step:
+                            logger.warning(
+                                "⚠️ [工作流] 无法从知识文档提取第一步",
+                                knowledge_doc=title,
+                                session_id=session_id
+                            )
+                            title = None
+                        else:
+                            # 推送步骤提取成功的状态
+                            yield {
+                                "type": "step_update",
+                                "step": "生成诊断建议",
+                                "message": "已成功提取诊断步骤，正在生成建议...",
+                                "progress": 70
                             }
-                        }
-                        
-                        yield {
-                            "type": "complete",
-                            "session_id": session_id,
-                            "message": "基于知识库的网站访问故障诊断流程已启动"
-                        }
-                        
-                        # 更新会话上下文
-                        self.session_contexts[session_id]["step_count"] = 1
-                        self.session_contexts[session_id]["diagnosis_flow"] = "website_access"
-                        self.session_contexts[session_id]["knowledge_doc"] = title
-                        
-                        return  # 基于知识库的流程已完成，直接返回
+                            
+                            # 找到了网站诊断流程文档，基于此文档执行结构化诊断
+                            yield {
+                                "type": "thinking",
+                                "status": "knowledge_found",
+                                "message": f"已找到网站访问故障诊断流程文档：{title}",
+                                "progress": 75
+                            }
+                            
+                            # 发送基于知识库的第一步建议
+                            yield {
+                                "type": "next_step",
+                                "analysis": first_step.get("analysis", ""),
+                                "step": first_step.get("step", {}),
+                                "confidence": first_step.get("confidence", 0.95),
+                                "status": "continue",
+                                "knowledge_driven": True,
+                                "session_context": {
+                                    "step_count": 1,
+                                    "original_problem": problem_description,
+                                    "classification": classification
+                                }
+                            }
+                            
+                            yield {
+                                "type": "complete",
+                                "session_id": session_id,
+                                "message": "基于知识库的网站访问故障诊断流程已启动"
+                            }
+                            
+                            # 更新会话上下文
+                            self.session_contexts[session_id]["step_count"] = 1
+                            self.session_contexts[session_id]["diagnosis_flow"] = "website_access"
+                            self.session_contexts[session_id]["knowledge_doc"] = title
+                            
+                            return  # 基于知识库的流程已完成，直接返回
             
             # 如果没有找到相关的知识库文档，降级到通用诊断流程
-            logger.warning(f"No specific knowledge document found for {diagnosis_type}, falling back to generic flow")
+            logger.warning(
+                "⚠️ [工作流] 未找到对应的知识库文档，降级到通用诊断流程",
+                diagnosis_type=diagnosis_type,
+                knowledge_doc=classification.get("knowledge_doc"),
+                session_id=session_id
+            )
             
             yield {
                 "type": "thinking",
@@ -929,6 +1097,37 @@ class AgentCoordinator:
         self.session_contexts.clear()
         
         logger.info("Agent coordinator shutdown complete")
+    
+    async def _read_knowledge_document(self, document_name: str) -> Optional[str]:
+        """读取知识库文档内容"""
+        from agents.knowledge_reader import get_knowledge_reader
+        
+        reader = get_knowledge_reader()
+        return await reader.read_document(document_name)
+    
+    async def _extract_first_step_from_knowledge(
+        self,
+        knowledge_content: str,
+        knowledge_doc: str,
+        classification: Dict[str, Any],
+        problem_description: str
+    ) -> Optional[Dict[str, Any]]:
+        """从知识文档中提取第一步诊断建议"""
+        from agents.knowledge_reader import get_knowledge_reader
+        
+        # 获取诊断智能体的LLM提供者
+        diagnosis_agent = self.agents.get("diagnosis_agent")
+        if not diagnosis_agent or not diagnosis_agent.llm_service or not diagnosis_agent.llm_service.provider:
+            logger.error("无法获取LLM提供者")
+            return None
+        
+        reader = get_knowledge_reader()
+        return await reader.extract_first_step_with_llm(
+            knowledge_content=knowledge_content,
+            knowledge_doc=knowledge_doc,
+            classification=classification,
+            llm_provider=diagnosis_agent.llm_service.provider
+        )
 
 
 # 全局协调器实例
