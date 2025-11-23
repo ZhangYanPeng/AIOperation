@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>清理认证存储</title>
+</head>
+<body>
+    <h1>清理前端认证相关存储</h1>
+    <button onclick="clearStorage()">清理存储</button>
+    <div id="status"></div>
+    
+    <script>
+        function clearStorage() {
+            // 清理所有认证相关的本地存储
+            localStorage.removeItem('access_token');
+            localStorage.removeItem('refresh_token');
+            
+            // 显示当前存储状态
+            const status = document.getElementById('status');
+            status.innerHTML = `
+                <h3>存储状态:</h3>
+                <p>access_token: ${localStorage.getItem('access_token') || '不存在'}</p>
+                <p>refresh_token: ${localStorage.getItem('refresh_token') || '不存在'}</p>
+                <p style="color: green;">存储已清理完成！</p>
+            `;
+        }
+        
+        // 页面加载时显示当前存储状态
+        window.onload = function() {
+            const status = document.getElementById('status');
+            status.innerHTML = `
+                <h3>当前存储状态:</h3>
+                <p>access_token: ${localStorage.getItem('access_token') || '不存在'}</p>
+                <p>refresh_token: ${localStorage.getItem('refresh_token') || '不存在'}</p>
+            `;
+        }
+    </script>
+</body>
+</html>

@@ -79,12 +79,13 @@ if %errorlevel% equ 0 (
 echo.
 echo 🎉 服务启动完成！
 echo 📍 访问地址：
-echo    - 健康检查: http://localhost:8000/api/v1/health
+echo    - 健康检查: http://localhost:8000/health
 echo    - API文档: http://localhost:8000/docs  
+echo    - 前端页面: http://localhost:3000
 echo    - Kibana: http://localhost:5601
 echo.
-echo 💡 如需启动 Python 应用，请运行：
-echo    python run.py
+echo 💡 如需启动统一后端服务，请运行：
+echo    python enhanced_api_server_v2.py
 echo.
 echo 🛑 停止所有服务：
 echo    docker-compose down

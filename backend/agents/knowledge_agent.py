@@ -96,18 +96,17 @@ class KnowledgeAgent(BaseAgent):
         metadata = message.metadata
         context = metadata.get("context", {})
         
+        logger.info(
+            "📚 [知识智能体] 处理知识查询",
+            query=query[:100] if len(query) > 100 else query,
+            session_id=context.get("session_id")
+        )
+        
         # 获取向量服务
         if not self.vector_service:
-            if DISABLE_VECTOR_SERVICE or get_vector_service is None:
-                # 返回模拟的知识响应
-                return await self.send_message(
-                    receiver=message.sender,
-                    content="知识库服务已禁用，返回模拟结果",
-                    message_type="knowledge_response",
-                    metadata={"simulated": True, "results": []}
-                )
             try:
                 self.vector_service = await get_vector_service()
+                logger.info("Vector service initialized successfully")
             except Exception as e:
                 logger.error("Failed to initialize vector service", error=str(e))
                 return await self.send_message(

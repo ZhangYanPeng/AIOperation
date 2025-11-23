@@ -4,6 +4,8 @@
 """
 from typing import Dict, List, Any, Optional, AsyncGenerator
 import asyncio
+import time
+import json
 from agents.base_agent import BaseAgent, AgentRole, AgentMessage, AgentTask
 from agents.diagnosis_agent import DiagnosisAgent
 from agents.knowledge_agent import KnowledgeAgent
@@ -18,33 +20,49 @@ class AgentCoordinator:
     """智能体协调器"""
     
     def __init__(self):
+        # 直接打印到控制台，确保能看到
+        print("🚀 ===== 智能体协调器初始化开始 =====")
+        
         self.agents: Dict[str, BaseAgent] = {}
         self.message_queue: asyncio.Queue = asyncio.Queue()
         self.session_contexts: Dict[str, Dict[str, Any]] = {}
         self._init_agents()
+        
+        print(f"✅ ===== 智能体协调器初始化完成，共 {len(self.agents)} 个智能体 =====")
+        print()
     
     def _init_agents(self):
         """初始化智能体"""
+        logger.info("🚀 [协调器] 开始初始化智能体...")
+        
         # 诊断智能体
         diagnosis_agent = DiagnosisAgent()
         self.agents[diagnosis_agent.agent_id] = diagnosis_agent
+        logger.info(f"✅ [协调器] 初始化智能体: {diagnosis_agent.agent_id} - {diagnosis_agent.name}")
         
         # 知识智能体
         knowledge_agent = KnowledgeAgent()
         self.agents[knowledge_agent.agent_id] = knowledge_agent
+        logger.info(f"✅ [协调器] 初始化智能体: {knowledge_agent.agent_id} - {knowledge_agent.name}")
         
         # 执行智能体
         execution_agent = ExecutionAgent()
         self.agents[execution_agent.agent_id] = execution_agent
+        logger.info(f"✅ [协调器] 初始化智能体: {execution_agent.agent_id} - {execution_agent.name}")
         
         # 分析智能体
         analysis_agent = AnalysisAgent()
         self.agents[analysis_agent.agent_id] = analysis_agent
+        logger.info(f"✅ [协调器] 初始化智能体: {analysis_agent.agent_id} - {analysis_agent.name}")
         
         # 建立智能体间的协作关系
         self._setup_agent_collaborations()
         
-        logger.info("Agent coordinator initialized", agent_count=len(self.agents))
+        logger.info(
+            "✅ [协调器] 智能体初始化完成",
+            agent_count=len(self.agents),
+            agents=list(self.agents.keys())
+        )
     
     def _setup_agent_collaborations(self):
         """建立智能体间的协作关系"""
@@ -83,6 +101,19 @@ class AgentCoordinator:
         context: Optional[Dict[str, Any]] = None
     ) -> AgentMessage:
         """处理用户消息"""
+        print(f"\n📥 [工作流] 收到用户消息")
+        print(f"   • 会话 ID: {session_id}")
+        print(f"   • 消息类型: {message_type}")
+        print(f"   • 消息内容: {user_message[:50]}..." if len(user_message) > 50 else f"   • 消息内容: {user_message}")
+        print()
+        
+        logger.info(
+            "📥 [工作流] 收到用户消息",
+            session_id=session_id,
+            message_type=message_type,
+            message_preview=user_message[:50] if len(user_message) > 50 else user_message
+        )
+        
         # 更新会话上下文
         if session_id not in self.session_contexts:
             self.session_contexts[session_id] = {}
@@ -108,6 +139,14 @@ class AgentCoordinator:
         # 路由消息到相应智能体
         target_agent = self._route_message(agent_message)
         if target_agent:
+            logger.info(
+                "🤖 [工作流] 调用智能体处理消息",
+                caller="coordinator",
+                target_agent=target_agent.agent_id,
+                agent_name=target_agent.name,
+                message_type=message_type,
+                session_id=session_id
+            )
             response = await target_agent.process_message(agent_message)
             return response
         else:
@@ -121,6 +160,18 @@ class AgentCoordinator:
         context: Optional[Dict[str, Any]] = None
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """流式处理用户消息 - 逐步引导式诊断"""
+        print(f"\n🌊 [工作流] 开始流式处理用户消息")
+        print(f"   • 会话 ID: {session_id}")
+        print(f"   • 消息类型: {message_type}")
+        print(f"   • 消息内容: {user_message[:50]}..." if len(user_message) > 50 else f"   • 消息内容: {user_message}")
+        print()
+        
+        logger.info(
+            "🌊 [工作流] 开始流式处理用户消息",
+            session_id=session_id,
+            message_type=message_type,
+            message_preview=user_message[:50] if len(user_message) > 50 else user_message
+        )
         # 发送思考状态
         yield {
             "type": "thinking",
@@ -142,6 +193,89 @@ class AgentCoordinator:
         
         yield {
             "type": "thinking",
+            "status": "classifying",
+            "message": "正在分类问题类型...",
+            "progress": 20
+        }
+        
+        # 第一步：调用分析智能体进行问题分类
+        analysis_agent = self.agents.get("analysis_agent")
+        classification_result = None
+        
+        if analysis_agent:
+            try:
+                # 创建问题分类消息
+                classification_message = AgentMessage(
+                    id=f"classification_{session_id}",
+                    sender="coordinator",
+                    receiver="analysis_agent",
+                    content=user_message,
+                    message_type="problem_classification",
+                    metadata={
+                        "session_id": session_id,
+                        "context": self.session_contexts[session_id]
+                    },
+                    timestamp=time.time()
+                )
+                
+                # 调用分析智能体进行分类
+                print(f"\n🤖 [工作流] 调用智能体: analysis_agent (数据分析专家) - 问题分类")
+                print(f"   • 调用方: coordinator")
+                print(f"   • 消息类型: problem_classification")
+                print(f"   • 会话 ID: {session_id}")
+                print()
+                
+                logger.info(
+                    "🤖 [工作流] 调用智能体",
+                    step="问题分类",
+                    caller="coordinator",
+                    target_agent="analysis_agent",
+                    agent_name="数据分析专家",
+                    message_type="problem_classification",
+                    session_id=session_id
+                )
+                classification_response = await analysis_agent.process_message(classification_message)
+                if classification_response and classification_response.metadata:
+                    classification_result = classification_response.metadata.get("classification_result")
+                    
+                    if classification_result:  # 添加空值检查
+                        # 更新会话上下文，保存分类结果
+                        self.session_contexts[session_id]["classification"] = classification_result
+                        
+                        logger.info(f"Problem classified as: {classification_result.get('diagnosis_type', 'unknown')}",
+                                   confidence=classification_result.get("confidence", 0.0))
+                        
+                        yield {
+                            "type": "classification",
+                            "diagnosis_type": classification_result.get("diagnosis_type"),
+                            "parameters": classification_result.get("parameters", {}),
+                            "confidence": classification_result.get("confidence", 0.0),
+                            "reasoning": classification_result.get("reasoning", "")
+                        }
+                    
+            except Exception as e:
+                logger.error(f"Problem classification failed: {e}")
+                # 分类失败时使用默认分类
+                classification_result = {
+                    "diagnosis_type": "general_diagnosis",
+                    "parameters": {},
+                    "confidence": 0.3,
+                    "reasoning": f"分类失败，使用默认分类: {str(e)}"
+                }
+                self.session_contexts[session_id]["classification"] = classification_result
+        
+        if not classification_result:
+            # 如果没有分析智能体或分类失败，使用默认分类
+            classification_result = {
+                "diagnosis_type": "general_diagnosis",
+                "parameters": {},
+                "confidence": 0.5,
+                "reasoning": "无法进行自动分类，使用通用诊断"
+            }
+            self.session_contexts[session_id]["classification"] = classification_result
+        
+        yield {
+            "type": "thinking",
             "status": "processing",
             "message": "调用智能体处理...",
             "progress": 30
@@ -157,14 +291,8 @@ class AgentCoordinator:
             return
         
         try:
-<<<<<<< HEAD
             # 使用新的逐步诊断方法
             problem_description = self.session_contexts[session_id].get("original_problem", user_message)
-=======
-            # 流式生成诊断结果
-            problem_description = user_message
-            logger.info("Starting stream diagnosis", problem=problem_description)
->>>>>>> f940991654d19faf55063af75fb704a4278907c8
             
             # 确保LLM服务可用
             if not diagnosis_agent.llm_service:
@@ -183,49 +311,195 @@ class AgentCoordinator:
                     "message": "LLM提供者不可用：Ollama客户端未初始化"
                 }
                 return
-<<<<<<< HEAD
-=======
             
-            token_count = 0
-            async for chunk in diagnosis_agent.llm_service.stream_diagnose_problem(
-                problem_description=problem_description,
-                context=self.session_contexts[session_id]
-            ):
-                token_count += 1
+            # 先查询知识库获取相关诊断流程
+            knowledge_agent = self.agents.get("knowledge_agent")
+            
+            # 基于分类结果获取知识库信息
+            classification = self.session_contexts[session_id].get("classification", {})
+            diagnosis_type = classification.get("diagnosis_type", "general_diagnosis")
+            knowledge_doc = classification.get("knowledge_doc")  # 分类结果中明确指定的知识文档
+            
+            # 如果分类结果中已明确指定了知识文档，直接使用，无需再次搜索
+            if knowledge_doc:
+                logger.info(
+                    "📚 [工作流] 分类结果已明确诊断流程文档",
+                    knowledge_doc=knowledge_doc,
+                    diagnosis_type=diagnosis_type,
+                    session_id=session_id
+                )
                 
-                # 立即记录每个token
-                if chunk.strip():  # 只处理非空内容
-                    # 多重方式强制输出日志
-                    print(f"🔥 COORDINATOR PRINT: Yielding token {token_count}: '{chunk[:20]}...'")
-                    import sys
-                    sys.stdout.flush()
-                    sys.stderr.flush()
-                    
-                    logger.info(f"Yielding token {token_count}: '{chunk[:20]}...'")
-                    # 强制刷新日志输出
-                    sys.stdout.flush()
-                    yield {
-                        "type": "token",
-                        "token": chunk,
-                        "is_complete": False
-                    }
-                    # 强制交出控制权，确保立即发送
-                    await asyncio.sleep(0)
-                    
-            logger.info("Stream diagnosis completed", total_tokens=token_count)
->>>>>>> f940991654d19faf55063af75fb704a4278907c8
+                yield {
+                    "type": "thinking",
+                    "status": "knowledge_identified",
+                    "message": f"已确定诊断流程文档：{knowledge_doc}",
+                    "progress": 75
+                }
+                
+                # 基于已知知识文档执行诊断
+                knowledge_results = [{"metadata": {"title": knowledge_doc, "file_name": knowledge_doc}}]
+            else:
+                # 分类结果未明确指定知识文档，需要搜索知识库
+                logger.info(
+                    "🔍 [工作流] 分类结果未指定知识文档，开始搜索知识库",
+                    diagnosis_type=diagnosis_type,
+                    session_id=session_id
+                )
+                
+                yield {
+                    "type": "thinking",
+                    "status": "searching_knowledge",
+                    "message": "正在查询知识库中的诊断流程...",
+                    "progress": 70
+                }
+                
+                # 查询知识库获取相关的诊断流程文档
+                knowledge_results = []
+                if knowledge_agent:
+                    try:
+                        # 根据分类结果构建更精确的知识库查询
+                        # 优先使用分类结果中的知识库查询关键词
+                        knowledge_query = classification.get("knowledge_base_query")
+                        if not knowledge_query:
+                            # 如果没有预定义的查询关键词，使用默认规则
+                            if diagnosis_type == "website_access":
+                                knowledge_query = f"网站访问故障 诊断流程 {problem_description}"
+                            elif diagnosis_type == "network_connectivity":
+                                knowledge_query = f"网络连通性 诊断流程 {problem_description}"
+                            elif diagnosis_type == "service_health":
+                                knowledge_query = f"服务健康检查 诊断流程 {problem_description}"
+                            else:
+                                knowledge_query = f"通用诊断 诊断流程 {problem_description}"
+                        
+                        # 创建知识查询消息
+                        knowledge_message = AgentMessage(
+                            id=f"knowledge_query_{session_id}",
+                            sender="coordinator",
+                            receiver="knowledge_agent",
+                            content=knowledge_query,
+                            message_type="knowledge_query",
+                            metadata={
+                                "context": self.session_contexts[session_id],
+                                "session_id": session_id
+                            },
+                            timestamp=time.time()
+                        )
+                        
+                        # 查询知识库
+                        print(f"\n🤖 [工作流] 调用智能体: knowledge_agent (知识专家) - 知识库查询")
+                        print(f"   • 调用方: coordinator")
+                        print(f"   • 消息类型: knowledge_query")
+                        print(f"   • 查询内容: {knowledge_query[:100]}..." if len(knowledge_query) > 100 else f"   • 查询内容: {knowledge_query}")
+                        print(f"   • 会话 ID: {session_id}")
+                        print()
+                        
+                        logger.info(
+                            "🤖 [工作流] 调用智能体",
+                            step="知识库查询",
+                            caller="coordinator",
+                            target_agent="knowledge_agent",
+                            agent_name="知识专家",
+                            message_type="knowledge_query",
+                            query=knowledge_query,
+                            session_id=session_id
+                        )
+                        knowledge_response = await knowledge_agent.process_message(knowledge_message)
+                        if knowledge_response and knowledge_response.metadata:
+                            knowledge_results = knowledge_response.metadata.get("search_results", [])
+                            
+                            logger.info(f"Found {len(knowledge_results)} knowledge documents for diagnosis")
+                            
+                    except Exception as e:
+                        logger.error(f"Knowledge query failed: {e}")
+            
+            # 基于分类结果执行相应的诊断流程
+            classification = self.session_contexts[session_id].get("classification", {})
+            diagnosis_type = classification.get("diagnosis_type", "general_diagnosis")
+            
+            # 检查是否为网站访问故障诊断，且已找到相关知识库
+            if diagnosis_type == "website_access":
+                # 优先查找网站访问诊断流程文档
+                for result in knowledge_results:
+                    metadata = result.get("metadata", {})
+                    title = metadata.get("title", "")
+                    if "website" in title.lower() or "网站" in title or "diagnosis_flow_website" in metadata.get("file_name", ""):
+                        # 找到了网站诊断流程文档，基于此文档执行结构化诊断
+                        yield {
+                            "type": "thinking",
+                            "status": "knowledge_found",
+                            "message": f"已找到网站访问故障诊断流程文档：{title}",
+                            "progress": 75
+                        }
+                        
+                        # 解析网站诊断的第一步
+                        parameters = classification.get("parameters", {})
+                        domain = parameters.get("domain", "unknown")
+                        
+                        # 基于知识库文档生成第一步建议
+                        yield {
+                            "type": "next_step",
+                            "analysis": f"📚 根据知识库《{title}》中的标准诊断流程，针对网站访问故障，需要按照以下步骤进行排查。\n\n当前要诊断的域名：{domain}\n\n第一步：域名解析验证 - 检查网站域名能否正确解析为IP地址，验证DNS服务是否正常工作。",
+                            "step": {
+                                "description": "第一步：域名解析验证",
+                                "command": json.dumps({
+                                    "method": "POST",
+                                    "endpoint": "/dns/resolve",
+                                    "payload": {
+                                        "domain": domain
+                                    }
+                                }),
+                                "execution_type": "auto",
+                                "tips": f"这是网站访问故障诊断的标准第一步。将查询域名 {domain} 的DNS解析记录，获取对应的IP地址列表。此步骤支持完全自动化执行，无需人工干预。",
+                                "step_info": {
+                                    "step_number": 1,
+                                    "name": "域名解析验证",
+                                    "source_doc": title,
+                                    "expected_result": "获得网站的主要IP地址，确认DNS解析服务正常"
+                                }
+                            },
+                            "confidence": 0.95,
+                            "status": "continue",
+                            "knowledge_driven": True,
+                            "session_context": {
+                                "step_count": 1,
+                                "original_problem": problem_description,
+                                "classification": classification
+                            }
+                        }
+                        
+                        yield {
+                            "type": "complete",
+                            "session_id": session_id,
+                            "message": "基于知识库的网站访问故障诊断流程已启动"
+                        }
+                        
+                        # 更新会话上下文
+                        self.session_contexts[session_id]["step_count"] = 1
+                        self.session_contexts[session_id]["diagnosis_flow"] = "website_access"
+                        self.session_contexts[session_id]["knowledge_doc"] = title
+                        
+                        return  # 基于知识库的流程已完成，直接返回
+            
+            # 如果没有找到相关的知识库文档，降级到通用诊断流程
+            logger.warning(f"No specific knowledge document found for {diagnosis_type}, falling back to generic flow")
             
             yield {
                 "type": "thinking",
-                "status": "generating",
-                "message": "生成下一步建议...",
-                "progress": 60
+                "status": "fallback_generic",
+                "message": "未找到对应的知识库文档，使用通用诊断流程...",
+                "progress": 80
             }
             
-            # 使用新的逐步诊断方法
+            # 使用知识库结果增强的诊断方法 - 使用通用LLM生成方式
+            knowledge_context = {
+                **self.session_contexts[session_id],
+                "knowledge_base_results": knowledge_results
+            }
+            
+            # 使用原有的LLM生成方式
             next_step_data = await diagnosis_agent.llm_service.generate_next_step(
                 problem_description=problem_description,
-                context=self.session_contexts[session_id]
+                context=knowledge_context
             )
             
             # 更新会话上下文
@@ -266,7 +540,6 @@ class AgentCoordinator:
             yield {
                 "type": "error",
                 "message": f"处理失败: {error_msg}"
-<<<<<<< HEAD
             }
     
     async def process_execution_feedback(
@@ -344,8 +617,6 @@ class AgentCoordinator:
             yield {
                 "type": "error",
                 "message": f"处理执行反馈失败: {error_msg}"
-=======
->>>>>>> f940991654d19faf55063af75fb704a4278907c8
             }
     
     def _route_message(self, message: AgentMessage) -> Optional[BaseAgent]:
@@ -353,17 +624,35 @@ class AgentCoordinator:
         message_type = message.message_type
         
         # 根据消息类型路由
+        target_agent = None
         if message_type in ["diagnosis_request", "problem_analysis"]:
-            return self.agents.get("diagnosis_agent")
+            target_agent = self.agents.get("diagnosis_agent")
         elif message_type in ["execution_request", "command_execution"]:
-            return self.agents.get("execution_agent")
+            target_agent = self.agents.get("execution_agent")
         elif message_type in ["knowledge_query", "document_search"]:
-            return self.agents.get("knowledge_agent")
+            target_agent = self.agents.get("knowledge_agent")
         elif message_type in ["data_analysis", "log_analysis"]:
-            return self.agents.get("analysis_agent")
+            target_agent = self.agents.get("analysis_agent")
         else:
             # 默认路由到诊断智能体
-            return self.agents.get("diagnosis_agent")
+            target_agent = self.agents.get("diagnosis_agent")
+        
+        # 记录路由信息
+        if target_agent:
+            logger.info(
+                "🔀 [工作流] 消息路由",
+                message_type=message_type,
+                target_agent=target_agent.agent_id,
+                agent_name=target_agent.name,
+                sender=message.sender
+            )
+        else:
+            logger.warning(
+                "⚠️ [工作流] 未找到合适的智能体",
+                message_type=message_type
+            )
+        
+        return target_agent
     
     async def handle_feedback(
         self,
@@ -446,6 +735,187 @@ class AgentCoordinator:
         """清除会话上下文"""
         if session_id in self.session_contexts:
             del self.session_contexts[session_id]
+    
+    async def _extract_diagnosis_steps_from_knowledge(
+        self, 
+        knowledge_results: List[Dict[str, Any]], 
+        classification: Dict[str, Any]
+    ) -> List[Dict[str, Any]]:
+        """从知识库结果中提取结构化的诊断步骤"""
+        structured_steps = []
+        
+        diagnosis_type = classification.get("diagnosis_type", "")
+        
+        for result in knowledge_results:
+            content = result.get("content", "")
+            metadata = result.get("metadata", {})
+            title = metadata.get("title", "")
+            
+            # 如果是网站访问故障的诊断文档
+            if diagnosis_type == "website_access" and (
+                "web_site_diagnosis" in title.lower() or 
+                "网站故障" in content or 
+                "网站访问" in content
+            ):
+                steps = await self._parse_website_diagnosis_steps(content)
+                structured_steps.extend(steps)
+            
+            # 其他诊断类型的处理可以在这里扩展
+        
+        return structured_steps
+    
+    async def _parse_website_diagnosis_steps(self, content: str) -> List[Dict[str, Any]]:
+        """解析网站诊断步骤"""
+        steps = []
+        
+        # 解析文档中的排查步骤
+        if "第一步：DNS解析检查" in content:
+            steps.append({
+                "step_number": 1,
+                "name": "DNS解析检查",
+                "description": "验证域名解析是否正常工作",
+                "execution_type": "auto",
+                "api_call": {
+                    "service": "network_management",
+                    "action": "dns_resolve",
+                    "parameters": {
+                        "domain": "${domain}",
+                        "dns_servers": ["8.8.8.8", "1.1.1.1"]
+                    }
+                },
+                "expected_result": "确认域名能正确解析到服务器IP地址",
+                "next_conditions": {
+                    "success": "proceed_to_step_2",
+                    "failure": "dns_troubleshooting"
+                }
+            })
+        
+        if "第二步：网络连通性测试" in content:
+            steps.append({
+                "step_number": 2,
+                "name": "网络连通性测试",
+                "description": "测试到目标服务器的网络连通性",
+                "execution_type": "auto",
+                "api_call": {
+                    "service": "network_management",
+                    "action": "ping_test",
+                    "parameters": {
+                        "target": "${resolved_ip}",
+                        "count": 4,
+                        "timeout": 5
+                    }
+                },
+                "expected_result": "确认网络路径是否畅通",
+                "next_conditions": {
+                    "success": "proceed_to_step_4",
+                    "failure": "proceed_to_step_3"
+                }
+            })
+        
+        if "第三步：网络路径分析" in content:
+            steps.append({
+                "step_number": 3,
+                "name": "网络路径分析",
+                "description": "分析到目标服务器的网络传输路径",
+                "execution_type": "auto",
+                "api_call": {
+                    "service": "network_management",
+                    "action": "traceroute",
+                    "parameters": {
+                        "target": "${resolved_ip}",
+                        "max_hops": 30
+                    }
+                },
+                "expected_result": "定位网络传输的中断点或瓶颈",
+                "next_conditions": {
+                    "success": "proceed_to_step_4",
+                    "failure": "network_path_issue"
+                }
+            })
+        
+        if "第四步：Web服务可用性检查" in content:
+            steps.append({
+                "step_number": 4,
+                "name": "Web服务可用性检查",
+                "description": "检查Web服务器和应用程序的运行状态",
+                "execution_type": "auto",
+                "api_call": {
+                    "service": "network_management",
+                    "action": "http_check",
+                    "parameters": {
+                        "url": "http://${domain}",
+                        "timeout": 10,
+                        "follow_redirects": True
+                    }
+                },
+                "expected_result": "确认Web服务是否正常提供服务",
+                "next_conditions": {
+                    "success": "diagnosis_complete",
+                    "failure": "web_service_issue"
+                }
+            })
+        
+        return steps
+    
+    async def _generate_knowledge_driven_next_step(
+        self,
+        problem_description: str,
+        knowledge_steps: List[Dict[str, Any]],
+        context: Dict[str, Any],
+        diagnosis_agent: Any
+    ) -> Dict[str, Any]:
+        """基于知识库步骤生成下一步建议"""
+        
+        # 获取当前执行步骤
+        current_step_count = context.get("step_count", 0)
+        classification = context.get("classification", {})
+        parameters = classification.get("parameters", {})
+        
+        # 找到下一个要执行的步骤
+        next_step_info = None
+        for step in knowledge_steps:
+            if step.get("step_number", 0) == current_step_count + 1:
+                next_step_info = step
+                break
+        
+        if not next_step_info:
+            # 没有更多步骤，诊断完成
+            return {
+                "analysis": "🎉 诊断流程已完成。基于知识库中的标准诊断流程，所有建议的步骤已经执行完毕。",
+                "next_step": {
+                    "description": "诊断流程完成",
+                    "command": "",
+                    "execution_type": "manual",
+                    "tips": "请根据前面的执行结果进行分析并采取相应的解决措施。"
+                },
+                "confidence": 0.9,
+                "status": "resolved"
+            }
+        
+        # 替换参数占位符
+        api_call = next_step_info.get("api_call", {})
+        if api_call:
+            api_params = api_call.get("parameters", {})
+            # 替换域名参数
+            if "domain" in parameters:
+                for key, value in api_params.items():
+                    if isinstance(value, str) and "${domain}" in value:
+                        api_params[key] = value.replace("${domain}", parameters["domain"])
+        
+        # 生成基于知识库的下一步建议
+        return {
+            "analysis": f"📚 根据知识库中的标准诊断流程，接下来需要执行第{next_step_info.get('step_number')}步：{next_step_info.get('name')}。\n\n操作说明：{next_step_info.get('description')}",
+            "next_step": {
+                "description": next_step_info.get("description", ""),
+                "command": json.dumps(api_call) if api_call else "",
+                "execution_type": next_step_info.get("execution_type", "manual"),
+                "tips": f"这是根据知识库《{next_step_info.get('source_doc', '网站诊断指南')}》中的标准流程执行的第{next_step_info.get('step_number')}步操作。预期结果：{next_step_info.get('expected_result', '')}",
+                "step_info": next_step_info  # 保存完整的步骤信息供前端使用
+            },
+            "confidence": 0.95,  # 基于知识库的建议具有更高的置信度
+            "status": "continue",
+            "knowledge_driven": True  # 标记这是知识库驱动的建议
+        }
     
     async def shutdown(self):
         """关闭协调器"""

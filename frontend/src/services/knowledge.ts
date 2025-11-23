@@ -1,33 +1,7 @@
 import api from './api';
-import axios from 'axios';
 
-// 知识库专用API实例（连接增强版服务）
-const knowledgeApi = axios.create({
-  baseURL: 'http://localhost:8003/api/v1',
-  timeout: 300000,
-});
-
-// 知识库API不需要认证（独立服务）
-knowledgeApi.interceptors.request.use(
-  (config) => {
-    console.log('📚 知识库API请求:', config.method?.toUpperCase(), config.url);
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
-  }
-);
-
-knowledgeApi.interceptors.response.use(
-  (response) => {
-    console.log('✅ 知识库API响应:', response.status, response.config.url);
-    return response;
-  },
-  (error) => {
-    console.error('❌ 知识库API错误:', error.response?.status, error.config?.url, error.message);
-    return Promise.reject(error);
-  }
-);
+// 使用统一的API实例，不再单独创建
+const knowledgeApi = api;
 
 // 知识库文档接口
 export interface KnowledgeDocument {
@@ -173,13 +147,23 @@ export const knowledgeService = {
   // 获取可用的分类列表
   async getCategories(): Promise<string[]> {
     const response = await knowledgeApi.get('/knowledge/categories');
-    return response.data.categories;
+    // 兼容不同的API响应格式
+    const categoriesData = response.data.data?.categories || response.data.categories || [];
+    
+    // 如果返回的是对象数组，提取name字段
+    if (Array.isArray(categoriesData) && categoriesData.length > 0 && typeof categoriesData[0] === 'object') {
+      return categoriesData.map((cat: any) => cat.name || cat.id || cat);
+    }
+    
+    // 如果返回的已经是字符串数组，直接返回
+    return Array.isArray(categoriesData) ? categoriesData : [];
   },
 
   // 获取可用的标签列表
   async getTags(): Promise<string[]> {
     const response = await knowledgeApi.get('/knowledge/tags');
-    return response.data.tags;
+    // 兼容不同的API响应格式
+    return response.data.data?.tags || response.data.tags || [];
   },
 
   // 批量删除文档
@@ -240,6 +224,13 @@ export function formatFileSize(bytes: number): string {
 // 工具函数：获取分类显示名称
 export function getCategoryDisplayName(category: string): string {
   const categoryMap: Record<string, string> = {
+    // 新的标准分类
+    diagnosis_knowledge: '诊断知识库',
+    execution_knowledge: '执行知识库',
+    knowledge_management: '知识管理库',
+    analysis_knowledge: '分析知识库',
+    classification_knowledge: '问题分类知识库',
+    // 保留旧的分类映射以向后兼容
     troubleshooting: '故障排查',
     configuration: '配置管理',
     monitoring: '监控告警',
@@ -247,7 +238,10 @@ export function getCategoryDisplayName(category: string): string {
     performance: '性能优化',
     documentation: '文档资料',
     scripts: '脚本工具',
-    best_practices: '最佳实践'
+    best_practices: '最佳实践',
+    // 另外的兼容分类
+    interfaces: '接口文档',
+    case_studies: '案例研究'
   };
   return categoryMap[category] || category;
 }

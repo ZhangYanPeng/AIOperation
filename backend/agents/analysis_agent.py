@@ -29,6 +29,7 @@ class AnalysisAgent(BaseAgent):
         self.register_message_handler("log_analysis", self._handle_log_analysis)
         self.register_message_handler("pattern_detection", self._handle_pattern_detection)
         self.register_message_handler("trend_analysis", self._handle_trend_analysis)
+        self.register_message_handler("problem_classification", self._handle_problem_classification)
         
         # 注册任务处理器
         self.register_task_processor("analyze_logs", self._analyze_logs_task)
@@ -48,6 +49,8 @@ class AnalysisAgent(BaseAgent):
             return await self._handle_pattern_detection(message)
         elif message.message_type == "trend_analysis":
             return await self._handle_trend_analysis(message)
+        elif message.message_type == "problem_classification":
+            return await self._handle_problem_classification(message)
         else:
             response_content = "正在进行数据分析..."
             return await self.send_message(
@@ -194,6 +197,56 @@ class AnalysisAgent(BaseAgent):
                 receiver=message.sender,
                 content=f"趋势分析失败: {str(e)}",
                 message_type="trend_response",
+                metadata={"error": str(e)}
+            )
+    
+    async def _handle_problem_classification(self, message: AgentMessage) -> AgentMessage:
+        """处理问题分类请求"""
+        problem_description = message.content
+        context = message.metadata.get("context", {})
+        
+        logger.info(
+            "📋 [分析智能体] 处理问题分类请求",
+            problem_preview=problem_description[:100] if len(problem_description) > 100 else problem_description,
+            session_id=context.get("session_id")
+        )
+        
+        try:
+            # 首先从分类知识库检索相关分类规则
+            classification_knowledge = await self._retrieve_classification_knowledge(problem_description)
+            
+            # 初始化LLM服务
+            from app.services.llm.llm_service import get_llm_service
+            llm_service = get_llm_service()
+            
+            # 调用LLM服务进行问题分类
+            classification_result = await llm_service.classify_problem(
+                problem_description=problem_description
+            )
+            
+            response_content = f"问题分类结果：{classification_result.get('diagnosis_type', 'unknown')}"
+            response_metadata = {
+                "classification_result": classification_result,
+                "diagnosis_type": classification_result.get("diagnosis_type"),
+                "parameters": classification_result.get("parameters", {}),
+                "confidence": classification_result.get("confidence", 0.5),
+                "knowledge_sources": [doc.get("title", "") for doc in classification_knowledge] if classification_knowledge else [],
+                "knowledge_count": len(classification_knowledge) if classification_knowledge else 0
+            }
+            
+            return await self.send_message(
+                receiver=message.sender,
+                content=response_content,
+                message_type="classification_response",
+                metadata=response_metadata
+            )
+            
+        except Exception as e:
+            logger.error("Problem classification failed", error=str(e))
+            return await self.send_message(
+                receiver=message.sender,
+                content=f"问题分类失败: {str(e)}",
+                message_type="classification_response",
                 metadata={"error": str(e)}
             )
     
@@ -735,6 +788,50 @@ class AnalysisAgent(BaseAgent):
             performance_summary["overall_health"] = "fair"
         
         return performance_summary
+
+    async def _retrieve_classification_knowledge(self, problem_description: str) -> List[Dict[str, Any]]:
+        """从分类知识库检索相关的分类规则"""
+        try:
+            # 检查是否有向量服务
+            if not hasattr(self, 'vector_service') or not self.vector_service:
+                try:
+                    from app.services.vector.vector_service import get_vector_service
+                    self.vector_service = await get_vector_service()
+                except ImportError:
+                    logger.warning("Vector service not available, skipping knowledge retrieval")
+                    return []
+            
+            # 从分类知识库检索相关文档
+            search_results = await self.vector_service.search(
+                query=problem_description,
+                top_k=3,  # 只检索前3个最相关的文档
+                threshold=0.6,
+                filters={"category": "classification_knowledge"}  # 只从分类知识库检索
+            )
+            
+            logger.info(f"Retrieved {len(search_results)} classification knowledge documents for: {problem_description[:50]}")
+            # 转换为字典格式，处理不同的返回类型
+            if search_results:
+                formatted_results = []
+                for result in search_results:
+                    if isinstance(result, dict):
+                        formatted_results.append(result)
+                    else:
+                        # 假设 SearchResult 对象有 to_dict() 或类似的方法
+                        if hasattr(result, 'to_dict'):
+                            formatted_results.append(result.to_dict())
+                        elif hasattr(result, '__dict__'):
+                            formatted_results.append(result.__dict__)
+                        else:
+                            # 如果都没有，就转换为字符串表示
+                            formatted_results.append({"content": str(result), "title": "Unknown"})
+                return formatted_results
+            else:
+                return []
+            
+        except Exception as e:
+            logger.error(f"Failed to retrieve classification knowledge: {e}")
+            return []
 
 
 import time

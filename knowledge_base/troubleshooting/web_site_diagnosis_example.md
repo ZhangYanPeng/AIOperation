@@ -47,11 +47,24 @@
 
 ### 排查步骤
 
+**重要说明**：本文档支持自动化诊断流程，系统将按照以下步骤顺序执行诊断。
+
 #### 第一步：DNS解析检查
 
 **操作描述**：验证域名解析是否正常工作
-**执行方式**：自动执行
+**执行方式**：自动执行  
 **预期结果**：确认域名能正确解析到服务器IP地址
+**API调用配置**：
+```json
+{
+  "service": "network_management",
+  "action": "dns_resolve", 
+  "parameters": {
+    "domain": "${domain}",
+    "dns_servers": ["8.8.8.8", "1.1.1.1"]
+  }
+}
+```
 
 **具体操作**：
 1. **基本DNS解析测试**
@@ -82,6 +95,18 @@
 **执行方式**：自动执行
 **预期结果**：确认网络路径是否畅通
 **触发条件**：第一步DNS解析正常时自动执行
+**API调用配置**：
+```json
+{
+  "service": "network_management",
+  "action": "ping_test",
+  "parameters": {
+    "target": "${resolved_ip}",
+    "count": 4,
+    "timeout": 5
+  }
+}
+```
 
 **具体操作**：
 1. **基本连通性测试**
@@ -112,6 +137,17 @@
 **执行方式**：自动执行
 **预期结果**：定位网络传输的中断点或瓶颈
 **触发条件**：第二步发现连通性异常或完全不通时自动执行
+**API调用配置**：
+```json
+{
+  "service": "network_management",
+  "action": "traceroute",
+  "parameters": {
+    "target": "${resolved_ip}",
+    "max_hops": 30
+  }
+}
+```
 
 **具体操作**：
 1. **路由跟踪分析**
@@ -148,6 +184,18 @@
 **执行方式**：自动执行
 **预期结果**：确认Web服务是否正常提供服务
 **触发条件**：网络连通性正常或发现新的可用IP地址时执行
+**API调用配置**：
+```json
+{
+  "service": "network_management",
+  "action": "http_check",
+  "parameters": {
+    "url": "http://${domain}",
+    "timeout": 10,
+    "follow_redirects": true
+  }
+}
+```
 
 **具体操作**：
 1. **HTTP/HTTPS服务测试**

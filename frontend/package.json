@@ -21,6 +21,7 @@
     "web-vitals": "^2.1.4"
   },
   "scripts": {
+    "prestart": "node scripts/update-proxy.js",
     "start": "set PORT=3000 && react-scripts start",
     "build": "react-scripts build",
     "test": "react-scripts test",
@@ -46,7 +47,8 @@
   },
   "devDependencies": {
     "@types/react": "^18.2.42",
-    "@types/react-dom": "^18.2.17"
+    "@types/react-dom": "^18.2.17",
+    "dotenv": "^16.0.0"
   },
   "proxy": "http://localhost:8000"
 }

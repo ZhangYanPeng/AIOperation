@@ -148,10 +148,11 @@ class KnowledgeManagementService:
         """初始化默认数据"""
         # 创建默认分类
         default_categories = [
-            {"id": "cat_diagnosis", "category_name": "故障诊断", "description": "网络故障诊断相关知识"},
-            {"id": "cat_interface", "category_name": "接口文档", "description": "API接口文档和示例"},
-            {"id": "cat_practice", "category_name": "最佳实践", "description": "运维最佳实践和经验"},
-            {"id": "cat_case", "category_name": "案例研究", "description": "典型故障案例分析"}
+            {"id": "cat_diagnosis", "category_name": "诊断知识库", "description": "网络故障诊断相关知识"},
+            {"id": "cat_execution", "category_name": "执行知识库", "description": "API接口文档和示例"},
+            {"id": "cat_knowledge", "category_name": "知识管理库", "description": "运维最佳实践和经验"},
+            {"id": "cat_analysis", "category_name": "分析知识库", "description": "数据分析和性能监控"},
+            {"id": "cat_classification", "category_name": "问题分类知识库", "description": "问题类型分类和识别规则"}
         ]
         
         for cat in default_categories:

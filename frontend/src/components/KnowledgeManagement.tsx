@@ -69,7 +69,7 @@ const KnowledgeManagement: React.FC = () => {
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [currentDocument, setCurrentDocument] = useState<KnowledgeDocument | null>(null);
   const [uploadStatuses, setUploadStatuses] = useState<UploadStatus[]>([]);
-  const [categories, setCategories] = useState<string[]>(['troubleshooting', 'configuration', 'monitoring', 'security', 'performance']);
+  const [categories, setCategories] = useState<string[]>(['diagnosis_knowledge', 'execution_knowledge', 'knowledge_management', 'analysis_knowledge', 'classification_knowledge']);
   const [availableTags, setAvailableTags] = useState<string[]>(['linux', 'windows', 'network', 'database', 'application', 'hardware']);
   const [totalCount, setTotalCount] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
@@ -79,7 +79,32 @@ const KnowledgeManagement: React.FC = () => {
 
   useEffect(() => {
     loadDocuments();
+    loadCategories();
+    loadTags();
   }, [currentPage, pageSize, selectedCategory, selectedTags, searchText]);
+
+  // 加载分类列表
+  const loadCategories = async () => {
+    try {
+      const categoriesData = await knowledgeService.getCategories();
+      setCategories(categoriesData);
+    } catch (error) {
+      console.error('加载分类失败:', error);
+      // 使用默认分类作为备选
+      setCategories(['diagnosis_knowledge', 'execution_knowledge', 'knowledge_management', 'analysis_knowledge', 'classification_knowledge']);
+    }
+  };
+
+  // 加载标签列表
+  const loadTags = async () => {
+    try {
+      const tagsData = await knowledgeService.getTags();
+      setAvailableTags(tagsData);
+    } catch (error) {
+      console.error('加载标签失败:', error);
+      // 保持默认标签
+    }
+  };
 
   // AI处理状态轮询函数
   const startStatusPolling = async (documentId: string, fileName: string) => {
@@ -169,49 +194,9 @@ const KnowledgeManagement: React.FC = () => {
       
     } catch (error) {
       console.error('❌ 加载文档列表失败:', error);
-      
-      // 如果真实API失败，使用模拟API作为备选
-      console.log('⚠️ 使用模拟API作为备选...');
-      
-      const mockDocuments: KnowledgeDocument[] = [
-        {
-          id: 'doc_123456',
-          title: 'Linux性能调优指南',
-          file_name: 'linux_performance_tuning.md',
-          category: 'performance',
-          tags: ['linux', 'performance'],
-          file_size: 15680,
-          upload_time: '2024-01-15T10:30:00Z',
-          status: 'completed',
-          content_preview: '# Linux性能调优指南\n\n本文档详细介绍Linux系统性能调优的各种方法和技巧...'
-        },
-        {
-          id: 'doc_789012',
-          title: '网络故障诊断手册',
-          file_name: 'network_troubleshooting.md',
-          category: 'troubleshooting',
-          tags: ['network', 'troubleshooting'],
-          file_size: 23450,
-          upload_time: '2024-01-14T14:20:00Z',
-          status: 'completed',
-          content_preview: '# 网络故障诊断手册\n\n网络故障是运维中最常见的问题之一...'
-        }
-      ];
-      
-      const filteredDocs = mockDocuments.filter(doc => {
-        const matchesSearch = !searchText || 
-          doc.title.toLowerCase().includes(searchText.toLowerCase()) ||
-          doc.file_name.toLowerCase().includes(searchText.toLowerCase());
-        const matchesCategory = !selectedCategory || doc.category === selectedCategory;
-        const matchesTags = selectedTags.length === 0 || 
-          selectedTags.every(tag => doc.tags.includes(tag));
-        return matchesSearch && matchesCategory && matchesTags;
-      });
-      
-      setDocuments(filteredDocs);
-      setTotalCount(filteredDocs.length);
-      
-      message.warning('知识库服务连接失败，正在使用模拟数据');
+      message.error('知识库服务连接失败，请检查服务是否正常运行');
+      setDocuments([]);
+      setTotalCount(0);
     } finally {
       setLoading(false);
     }
@@ -369,7 +354,7 @@ const KnowledgeManagement: React.FC = () => {
       key: 'tags',
       render: (tags: string[]) => (
         <Space wrap>
-          {tags.map(tag => (
+          {(tags || []).map(tag => (
             <Tag key={tag} color="green" icon={<TagsOutlined />}>
               {tag}
             </Tag>
@@ -437,11 +422,11 @@ const KnowledgeManagement: React.FC = () => {
   // 工具函数
   const getCategoryName = (category: string) => {
     const categoryMap: Record<string, string> = {
-      troubleshooting: '故障排查',
-      configuration: '配置管理',
-      monitoring: '监控告警',
-      security: '安全防护',
-      performance: '性能优化'
+      diagnosis_knowledge: '诊断知识库',
+      execution_knowledge: '执行知识库',
+      knowledge_management: '知识管理库',
+      analysis_knowledge: '分析知识库',
+      classification_knowledge: '问题分类知识库',
     };
     return categoryMap[category] || category;
   };
@@ -515,12 +500,36 @@ const KnowledgeManagement: React.FC = () => {
 
   const handleSaveEdit = async (values: any) => {
     try {
+      if (!currentDocument) {
+        message.error('没有选中的文档');
+        return;
+      }
+      
       // 调用更新API
+      await knowledgeService.updateDocument(currentDocument.id, {
+        title: values.title,
+        category: values.category,
+        tags: values.tags || []
+      });
+      
       message.success('文档信息更新成功');
       setEditModalVisible(false);
-      loadDocuments();
+      
+      // 更新本地数据，避免刷新整个列表
+      setDocuments(prev => 
+        prev.map(doc => 
+          doc.id === currentDocument.id 
+            ? { ...doc, title: values.title, category: values.category, tags: values.tags || [] }
+            : doc
+        )
+      );
+      
+      // 清除当前编辑的文档
+      setCurrentDocument(null);
+      
     } catch (error) {
-      message.error('更新文档信息失败');
+      console.error('更新文档信息失败:', error);
+      message.error('更新文档信息失败，请稍后重试');
     }
   };
 
@@ -533,7 +542,7 @@ const KnowledgeManagement: React.FC = () => {
     const matchesCategory = !selectedCategory || doc.category === selectedCategory;
     
     const matchesTags = selectedTags.length === 0 || 
-      selectedTags.every(tag => doc.tags.includes(tag));
+      selectedTags.every(tag => (doc.tags || []).includes(tag));
     
     return matchesSearch && matchesCategory && matchesTags;
   });
@@ -578,7 +587,7 @@ const KnowledgeManagement: React.FC = () => {
               onChange={setSelectedCategory}
               allowClear
             >
-              {categories.map(category => (
+              {(categories || []).map(category => (
                 <Option key={category} value={category}>
                   {getCategoryName(category)}
                 </Option>
@@ -593,7 +602,7 @@ const KnowledgeManagement: React.FC = () => {
               value={selectedTags}
               onChange={setSelectedTags}
             >
-              {availableTags.map(tag => (
+              {(availableTags || []).map(tag => (
                 <Option key={tag} value={tag}>
                   {tag}
                 </Option>
@@ -614,7 +623,7 @@ const KnowledgeManagement: React.FC = () => {
       {/* 上传状态显示 */}
       {uploadStatuses.length > 0 && (
         <Card title="上传进度" style={{ marginBottom: '16px' }}>
-          {uploadStatuses.map((status, index) => (
+          {(uploadStatuses || []).map((status, index) => (
             <div key={index} style={{ marginBottom: '8px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
                 <span>{status.file_name}</span>
@@ -700,7 +709,7 @@ const KnowledgeManagement: React.FC = () => {
             <div style={{ marginBottom: '16px' }}>
               <Space>
                 <Tag color="blue">{getCategoryName(currentDocument.category)}</Tag>
-                {currentDocument.tags.map(tag => (
+                {(currentDocument.tags || []).map(tag => (
                   <Tag key={tag} color="green">{tag}</Tag>
                 ))}
               </Space>
@@ -766,7 +775,7 @@ const KnowledgeManagement: React.FC = () => {
             rules={[{ required: true, message: '请选择分类' }]}
           >
             <Select placeholder="请选择分类">
-              {categories.map(category => (
+              {(categories || []).map(category => (
                 <Option key={category} value={category}>
                   {getCategoryName(category)}
                 </Option>
@@ -783,7 +792,7 @@ const KnowledgeManagement: React.FC = () => {
               placeholder="请选择标签"
               style={{ width: '100%' }}
             >
-              {availableTags.map(tag => (
+              {(availableTags || []).map(tag => (
                 <Option key={tag} value={tag}>
                   {tag}
                 </Option>

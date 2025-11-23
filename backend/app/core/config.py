@@ -37,17 +37,8 @@ class KafkaSettings(BaseSettings):
     enable_auto_commit: bool = Field(default=False)
 
 
-class ChromaSettings(BaseSettings):
-    """Chroma向量数据库配置"""
-    model_config = SettingsConfigDict(env_prefix="CHROMA_")
-    
-    host: str = Field(default="localhost")
-    port: int = Field(default=8000)
-    collection_name: str = Field(default="knowledge_base")
-
-
 class ElasticsearchSettings(BaseSettings):
-    """Elasticsearch配置"""
+    """主向量数据库配置 - Elasticsearch"""
     model_config = SettingsConfigDict(env_prefix="ELASTICSEARCH_")
     
     url: str = Field(default="http://localhost:9200")
@@ -143,7 +134,6 @@ class Settings(BaseSettings):
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
     kafka: KafkaSettings = Field(default_factory=KafkaSettings)
-    chroma: ChromaSettings = Field(default_factory=ChromaSettings)
     elasticsearch: ElasticsearchSettings = Field(default_factory=ElasticsearchSettings)
     ollama: OllamaSettings = Field(default_factory=OllamaSettings)
     jwt: JWTSettings = Field(default_factory=JWTSettings)

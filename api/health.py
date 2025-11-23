@@ -60,25 +60,6 @@ def create_health_router():
                 "error": str(e)
             }
         
-        # 检查 Chroma
-        try:
-            request = urllib.request.Request("http://localhost:8001/api/v1/heartbeat")
-            with urllib.request.urlopen(request, timeout=5) as response:
-                if response.status == 200:
-                    health_status["components"]["chroma"] = {
-                        "status": "healthy"
-                    }
-                else:
-                    health_status["components"]["chroma"] = {
-                        "status": "unhealthy",
-                        "error": f"HTTP {response.status}"
-                    }
-        except Exception as e:
-            health_status["components"]["chroma"] = {
-                "status": "unhealthy",
-                "error": str(e)
-            }
-        
         # 计算整体状态
         unhealthy_components = [
             name for name, component in health_status["components"].items()

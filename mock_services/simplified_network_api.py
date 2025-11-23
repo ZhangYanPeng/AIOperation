@@ -278,8 +278,8 @@ async def http_check_legacy(request: HTTPRequest):
 
 if __name__ == "__main__":
     print("🚀 启动简化版网管API服务...")
-    print("📋 服务地址: http://localhost:9000")
-    print("📖 API文档: http://localhost:9000/docs")
+    print("📋 服务地址: http://localhost:8080")
+    print("📖 API文档: http://localhost:8080/docs")
     print("\n核心接口:")
     print("  POST /dns/resolve - DNS解析(只需domain)")
     print("  POST /ping/test - Ping测试(只需target)")
@@ -289,6 +289,6 @@ if __name__ == "__main__":
     uvicorn.run(
         app,
         host="0.0.0.0",
-        port=9000,
+        port=8080,
         log_level="info"
     )

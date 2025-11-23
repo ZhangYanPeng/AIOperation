@@ -1,4 +1,5 @@
 import api from './api';
+import { getApiBaseURL, getWebSocketURL, getApiTimeout } from '../config';
 
 export interface DiagnosisSession {
   id?: string; // 新的后端格式
@@ -64,62 +65,7 @@ function normalizeSession(session: any): DiagnosisSession {
   };
 }
 
-// 自动认证函数
-async function ensureAuthentication(): Promise<string> {
-  let token = localStorage.getItem('access_token');
-  
-  if (!token) {
-    console.log('🚑 没有token，尝试创建默认用户并登录...');
-    try {
-      // 尝试注册一个默认用户
-      const registerResponse = await fetch('http://localhost:8000/api/v1/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: 'admin',
-          password: 'admin123',
-          email: 'admin@example.com',
-          full_name: 'Administrator'
-        })
-      });
-      
-      if (registerResponse.ok) {
-        console.log('✅ 默认用户创建成功');
-      } else {
-        console.log('⚠️ 默认用户可能已存在');
-      }
-      
-      // 尝试登录
-      const loginResponse = await fetch('http://localhost:8000/api/v1/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: 'admin',
-          password: 'admin123'
-        })
-      });
-      
-      if (loginResponse.ok) {
-        const loginData = await loginResponse.json();
-        localStorage.setItem('access_token', loginData.access_token);
-        localStorage.setItem('refresh_token', loginData.refresh_token);
-        token = loginData.access_token;
-        console.log('✅ 自动登录成功');
-      } else {
-        console.error('❌ 自动登录失败');
-        throw new Error('请先登录系统');
-      }
-    } catch (error) {
-      console.error('❌ 自动认证失败:', error);
-      throw new Error('请先登录系统');
-    }
-  }
-  if (!token) {
-    throw new Error('无法获取访问令牌');
-  }
-  
-  return token;
-}
+// 移除自动认证函数，因为后端已经不需要认证
 
 export const diagnosisService = {
   // 获取会话列表
@@ -198,25 +144,22 @@ export const diagnosisService = {
     }
   },
 
-  // 流式聊天
+  // 流式聊天 - 使用正确的API基础URL
   async streamChat(sessionId: string, data: StreamChatRequest) {
     console.log('🚀 streamChat方法被调用');
     console.log('🎯 sessionId:', sessionId);
     console.log('📦 data:', data);
     
-    // 确保已认证
-    const token = await ensureAuthentication();
-    console.log('🔑 获取到token:', token ? '存在' : '不存在');
-    
-    const url = `http://localhost:8000/api/v1/diagnosis/sessions/${sessionId}/stream`;
-    console.log('🔗 直接请求URL(绕过代理):', url);
+    // 使用统一配置的API URL
+    const baseURL = getApiBaseURL().replace('/api/v1', ''); // 移除/api/v1后缀以获取基础URL
+    const url = `${baseURL}/api/v1/diagnosis/sessions/${sessionId}/stream`;
+    console.log('🔗 请求URL:', url);
     
     // 先测试基本连接
     console.log('🔍 正在测试基本连接...');
     try {
-      const testResponse = await fetch('http://localhost:8000/api/v1/health', {
-        method: 'GET',
-        headers: { 'Authorization': `Bearer ${token}` }
+      const testResponse = await fetch(`${baseURL}/health`, {
+        method: 'GET'
       });
       console.log('✅ 基本连接测试:', testResponse.status);
     } catch (testError) {
@@ -227,7 +170,6 @@ export const diagnosisService = {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`,
       },
       body: JSON.stringify(data),
     };
@@ -239,7 +181,7 @@ export const diagnosisService = {
       response = await Promise.race([
         fetch(url, requestOptions),
         new Promise((_, reject) => 
-          setTimeout(() => reject(new Error('请求超时 (5分钟)')), 300000)  // 增加到5分钟
+          setTimeout(() => reject(new Error('请求超时 (5分钟)')), getApiTimeout())  // 使用配置的超时时间
         )
       ]) as Response;
       console.log('📨 fetch响应:', response);
@@ -281,10 +223,10 @@ export const diagnosisService = {
     return response.data;
   },
 
-  // WebSocket连接
+  // WebSocket连接 - 使用统一配置
   connectWebSocket(sessionId: string, onMessage: (data: any) => void): WebSocket {
-    const token = localStorage.getItem('access_token');
-    const wsUrl = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/api/v1/ws/diagnosis/${sessionId}?token=${token}`;
+    const wsBaseUrl = getWebSocketURL();
+    const wsUrl = `${wsBaseUrl}/diagnosis/${sessionId}`;
     
     const ws = new WebSocket(wsUrl);
     
