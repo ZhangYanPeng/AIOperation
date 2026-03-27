@@ -1,22 +1,52 @@
 # 网管系统接口文档示例
 
+# 网管系统接口文档
+
+## 快速索引 - API方法对照表
+
+| HTTP方法 | 接口路径 | 功能描述 | 主要场景 |
+|------------|------------|----------|----------|
+| **GET** | `/devices/{device_id}/ports` | 获取设备端口列表 | 端口状态查询 |
+| **GET** | `/devices/{device_id}/ports/{port_id}` | 获取单个端口详情 | 单端口故障诊断 |
+| **PUT** | `/devices/{device_id}/ports/{port_id}/config` | 配置端口参数 | 端口设置修改 |
+| **POST** | `/dns/resolve` | DNS域名解析 | 网站访问问题诊断 |
+| **POST** | `/dns/reverse` | DNS反向查询 | IP地址反查 |
+| **POST** | `/connectivity/ping` | PING连通性测试 | 网络连通性检测 |
+| **POST** | `/connectivity/traceroute` | 路由跟踪测试 | 网络路径分析 |
+| **POST** | `/connectivity/port-scan` | 端口扫描测试 | 服务端口检测 |
+| **POST** | `/connectivity/http-check` | HTTP服务检测 | Web服务诊断 |
+| **GET** | `/ip-management/subnets` | 获取子网信息 | 子网管理 |
+| **GET** | `/ip-management/ip-address/{ip}` | 查询IP地址信息 | IP地址管理 |
+| **POST** | `/ip-management/ip-address/assign` | 分配IP地址 | IP地址分配 |
+| **DELETE** | `/ip-management/ip-address/{ip}` | 释放IP地址 | IP地址释放 |
+| **GET** | `/devices` | 获取设备列表 | 设备管理 |
+| **GET** | `/devices/{device_id}/status` | 获取设备状态 | 设备状态检查 |
+
+> ❗ **重要提示**: 所有测试类操作（DNS解析、PING、端口扫描等）都使用 **POST** 方法，查询类操作使用 **GET** 方法。
+
+---
+
 ## 概述
 
 本文档提供了网管系统的核心REST API接口规范，主要包含端口状态管理、连通性测试、IP地址管理等功能。这些接口支持智能运维系统的自动化故障诊断和处置。
 
 **基础信息**
-- 基础URL: `https://netmanager.example.com/api/v1`
+- 基础URL: `http://localhost:8080/api/v1` （模拟环境）
+- 生产URL: `https://netmanager.example.com/api/v1`
 - 认证方式: Bearer Token
 - 内容类型: `application/json`
 - 字符编码: `UTF-8`
 
 ---
 
-## 1. 端口状态管理
+## 1. 设备端口状态管理
 
-### GET `/devices/{device_id}/ports`
+### 获取设备端口列表 - GET `/devices/{device_id}/ports`
 
-获取设备的所有端口状态信息。
+**HTTP方法**: GET  
+**接口路径**: `/devices/{device_id}/ports`  
+**功能描述**: 获取设备的所有端口状态信息。
+**使用场景**: 网络设备故障诊断、端口状态检查
 
 **路径参数**
 | 参数名 | 类型 | 必需 | 描述 |
@@ -73,9 +103,12 @@ Authorization: Bearer your_token_here
 }
 ```
 
-### GET `/devices/{device_id}/ports/{port_id}`
+### 获取单个端口详情 - GET `/devices/{device_id}/ports/{port_id}`
 
-获取指定端口的详细状态信息。
+**HTTP方法**: GET  
+**接口路径**: `/devices/{device_id}/ports/{port_id}`  
+**功能描述**: 获取指定端口的详细状态信息。
+**使用场景**: 单个端口故障诊断
 
 **路径参数**
 | 参数名 | 类型 | 必需 | 描述 |
@@ -88,9 +121,12 @@ Authorization: Bearer your_token_here
 - 404: 设备或端口不存在
 - 403: 权限不足
 
-### PUT `/devices/{device_id}/ports/{port_id}/config`
+### 配置端口参数 - PUT `/devices/{device_id}/ports/{port_id}/config`
 
-配置端口参数。
+**HTTP方法**: PUT  
+**接口路径**: `/devices/{device_id}/ports/{port_id}/config`  
+**功能描述**: 配置端口参数。
+**使用场景**: 端口参数修改、端口修复
 
 **路径参数**
 | 参数名 | 类型 | 必需 | 描述 |
@@ -126,9 +162,12 @@ Authorization: Bearer your_token_here
 
 ## 2. DNS解析服务
 
-### POST `/dns/resolve`
+### DNS域名解析 - POST `/dns/resolve`
 
-解析域名对应的IP地址，支持A记录、AAAA记录等类型查询。
+**HTTP方法**: POST  
+**接口路径**: `/dns/resolve`  
+**功能描述**: 解析域名对应的IP地址，支持A记录、AAAA记录等类型查询。
+**使用场景**: 网站访问问题、域名解析失败、DNS相关故障诊断
 
 **请求体**
 | 参数名 | 类型 | 必需 | 默认值 | 描述 |
@@ -188,9 +227,12 @@ Authorization: Bearer your_token_here
 - `dns_server_used`: 实际使用的DNS服务器
 - `response_time_ms`: DNS查询响应时间
 
-### POST `/dns/reverse`
+### DNS反向查询 - POST `/dns/reverse`
 
-执行反向DNS查询，根据IP地址查询对应的域名。
+**HTTP方法**: POST  
+**接口路径**: `/dns/reverse`  
+**功能描述**: 执行反向DNS查询，根据IP地址查询对应的域名。
+**使用场景**: IP地址反查、设备识别
 
 **请求体**
 ```json
@@ -221,9 +263,12 @@ Authorization: Bearer your_token_here
 
 ## 3. 连通性测试
 
-### POST `/connectivity/ping`
+### PING连通性测试 - POST `/connectivity/ping`
 
-执行PING连通性测试。
+**HTTP方法**: POST  
+**接口路径**: `/connectivity/ping`  
+**功能描述**: 执行PING连通性测试。
+**使用场景**: 网络连通性问题、服务器不可达、网络延迟检测
 
 **请求体**
 | 参数名 | 类型 | 必需 | 默认值 | 描述 |
@@ -308,9 +353,12 @@ Authorization: Bearer your_token_here
 - `next_suggested_actions`: 基于测试结果的建议后续操作（用于自动化执行链）
 - `avg_rtt`: 平均往返时间（用于网络质量评估）
 
-### POST `/connectivity/traceroute`
+### 路由跟踪测试 - POST `/connectivity/traceroute`
 
-执行路由跟踪测试。
+**HTTP方法**: POST  
+**接口路径**: `/connectivity/traceroute`  
+**功能描述**: 执行路由跟踪测试。
+**使用场景**: 网络路径分析、连通问题定位
 
 **请求体**
 ```json
@@ -396,9 +444,12 @@ Authorization: Bearer your_token_here
 - `network_path_analysis`: 网络路径分析结果
 - `major_delays`: 主要延迟点列表（用于问题定位）
 
-### POST `/connectivity/port-scan`
+### 端口扫描测试 - POST `/connectivity/port-scan`
 
-执行端口扫描测试。
+**HTTP方法**: POST  
+**接口路径**: `/connectivity/port-scan`  
+**功能描述**: 执行端口扫描测试。
+**使用场景**: 服务端口检测、应用服务可用性
 
 **请求体**
 ```json
@@ -495,9 +546,12 @@ Authorization: Bearer your_token_here
 - `security_analysis`: 安全分析结果
 - `banner`: 服务版本信息（用于漏洞分析）
 
-### POST `/connectivity/http-check`
+### HTTP服务检测 - POST `/connectivity/http-check`
 
-执行HTTP/HTTPS服务可用性检测。
+**HTTP方法**: POST  
+**接口路径**: `/connectivity/http-check`  
+**功能描述**: 执行HTTP/HTTPS服务可用性检测。
+**使用场景**: Web服务检测、HTTP响应验证
 
 **请求体**
 ```json

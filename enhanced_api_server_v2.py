@@ -29,7 +29,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse, StreamingResponse
 from pydantic import BaseModel
 import uvicorn
-import httpx
+import asyncio
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 import io
 
 # 添加项目路径
@@ -61,26 +64,60 @@ class DocumentDatabase:
     def get_connection(self):
         """获取数据库连接（使用上下文管理器）"""
         conn = None
-        try:
-            # 使用WAL模式和超时设置来解决锁问题
-            conn = sqlite3.connect(
-                self.db_path, 
-                timeout=30.0,  # 30秒超时
-                check_same_thread=False
-            )
-            # 启用WAL模式提高并发性能
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            conn.execute("PRAGMA cache_size=10000")
-            conn.execute("PRAGMA temp_store=memory")
-            yield conn
-        except Exception as e:
+        max_retries = 3
+        retry_delay = 0.1
+        
+        for attempt in range(max_retries):
+            try:
+                # 使用WAL模式和更长的超时设置来解决锁问题
+                conn = sqlite3.connect(
+                    self.db_path, 
+                    timeout=60.0,  # 60秒超时
+                    check_same_thread=False
+                )
+                
+                # 启用WAL模式和优化设置
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL") 
+                conn.execute("PRAGMA cache_size=10000")
+                conn.execute("PRAGMA temp_store=memory")
+                conn.execute("PRAGMA busy_timeout=60000")  # 60秒忙等待
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # 清理WAL文件
+                
+                yield conn
+                break
+                
+            except sqlite3.OperationalError as e:
+                if conn:
+                    try:
+                        conn.rollback()
+                        conn.close()
+                    except:
+                        pass
+                    conn = None
+                
+                if "database is locked" in str(e) and attempt < max_retries - 1:
+                    print(f"⚠️ 数据库被锁定，第{attempt + 1}次重试...")
+                    time.sleep(retry_delay * (2 ** attempt))  # 指数退避
+                    continue
+                else:
+                    print(f"❌ 数据库连接失败: {e}")
+                    raise e
+            except Exception as e:
+                if conn:
+                    try:
+                        conn.rollback() 
+                        conn.close()
+                    except:
+                        pass
+                raise e
+        else:
+            # 如果所有重试都失败了
             if conn:
-                conn.rollback()
-            raise e
-        finally:
-            if conn:
-                conn.close()
+                try:
+                    conn.close()
+                except:
+                    pass
     
     def init_database(self):
         """初始化数据库表"""
@@ -127,92 +164,210 @@ class DocumentDatabase:
                 print(f"✅ 数据库初始化完成: {self.db_path}")
     
     def save_document(self, doc_id: str, metadata: DocumentMetadata, content_preview: str = "", file_hash: str = "") -> bool:
-        """保存文档元数据（线程安全）"""
-        with self.lock:
+        """保存文档元数据（线程安全，支持重试）"""
+        max_retries = 3
+        
+        for attempt in range(max_retries):
             try:
-                with self.get_connection() as conn:
-                    cursor = conn.cursor()
-                    
-                    cursor.execute("""
-                        INSERT OR REPLACE INTO documents 
-                        (id, title, filename, file_size, category, document_type, tags, 
-                         upload_time, status, chunks_count, processing_info, file_hash, content_preview)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, (
-                        doc_id, metadata.title, metadata.filename, metadata.file_size,
-                        metadata.category, metadata.document_type, json.dumps(metadata.tags),
-                        metadata.upload_time, metadata.status, metadata.chunks_count,
-                        json.dumps(metadata.processing_info), file_hash, content_preview
-                    ))
-                    
-                    conn.commit()
-                    return True
+                with self.lock:
+                    with self.get_connection() as conn:
+                        cursor = conn.cursor()
+                        
+                        # 使用立即事务避免锁等待
+                        cursor.execute("BEGIN IMMEDIATE TRANSACTION")
+                        
+                        try:
+                            cursor.execute("""
+                                INSERT OR REPLACE INTO documents 
+                                (id, title, filename, file_size, category, document_type, tags, 
+                                 upload_time, status, chunks_count, processing_info, file_hash, content_preview)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """, (
+                                doc_id, metadata.title, metadata.filename, metadata.file_size,
+                                metadata.category, metadata.document_type, json.dumps(metadata.tags),
+                                metadata.upload_time, metadata.status, metadata.chunks_count,
+                                json.dumps(metadata.processing_info), file_hash, content_preview
+                            ))
+                            
+                            cursor.execute("COMMIT")
+                            return True
+                            
+                        except Exception as e:
+                            cursor.execute("ROLLBACK")
+                            raise e
+                            
+            except sqlite3.OperationalError as e:
+                if "database is locked" in str(e) and attempt < max_retries - 1:
+                    wait_time = 0.2 * (2 ** attempt)
+                    print(f"⚠️ 文档保存锁定，{wait_time}秒后重试 (第{attempt + 1}次)...")
+                    time.sleep(wait_time)
+                    continue
+                else:
+                    print(f"❌ 保存文档失败: {e}")
+                    return False
             except Exception as e:
                 print(f"❌ 保存文档失败: {e}")
-                return False
+                if attempt == max_retries - 1:
+                    return False
+                time.sleep(0.1)
+        
+        return False
     
     async def save_chunks(self, doc_id: str, chunks: List[str]) -> bool:
-        """保存文档分块（线程安全）"""
-        with self.lock:
+        """保存文档分块（线程安全，支持重试）"""
+        max_retries = 3
+        
+        for attempt in range(max_retries):
             try:
-                with self.get_connection() as conn:
-                    cursor = conn.cursor()
-                    
-                    # 先删除旧的分块
-                    cursor.execute("DELETE FROM document_chunks WHERE document_id = ?", (doc_id,))
-                    
-                    # 保存新分块
-                    for i, chunk in enumerate(chunks):
-                        chunk_id = f"{doc_id}_chunk_{i}"
-                        content_hash = hashlib.md5(chunk.encode()).hexdigest()
+                with self.lock:
+                    with self.get_connection() as conn:
+                        cursor = conn.cursor()
                         
-                        # 生成向量嵌入
-                        embedding_vector = await self.generate_embedding(chunk)
+                        # 开始事务
+                        cursor.execute("BEGIN IMMEDIATE TRANSACTION")
                         
-                        cursor.execute("""
-                            INSERT INTO document_chunks 
-                            (id, document_id, chunk_index, content, content_hash, 
-                             chunk_metadata, embedding_vector)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """, (
-                            chunk_id, doc_id, i, chunk, content_hash,
-                            json.dumps({"length": len(chunk), "chunk_type": "text"}),
-                            json.dumps(embedding_vector)
-                        ))
-                    
-                    conn.commit()
-                    return True
+                        try:
+                            # 先删除旧的分块
+                            cursor.execute("DELETE FROM document_chunks WHERE document_id = ?", (doc_id,))
+                            
+                            # 批量处理分块以减少数据库操作
+                            chunk_data = []
+                            for i, chunk in enumerate(chunks):
+                                chunk_id = f"{doc_id}_chunk_{i}"
+                                content_hash = hashlib.md5(chunk.encode()).hexdigest()
+                                
+                                # 生成向量嵌入
+                                embedding_vector = await self.generate_embedding(chunk)
+                                
+                                chunk_data.append((
+                                    chunk_id, doc_id, i, chunk, content_hash,
+                                    json.dumps({"length": len(chunk), "chunk_type": "text"}),
+                                    json.dumps(embedding_vector)
+                                ))
+                            
+                            # 批量插入分块
+                            cursor.executemany("""
+                                INSERT INTO document_chunks 
+                                (id, document_id, chunk_index, content, content_hash, 
+                                 chunk_metadata, embedding_vector)
+                                VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """, chunk_data)
+                            
+                            # 提交事务
+                            cursor.execute("COMMIT")
+                            print(f"✅ 成功保存 {len(chunks)} 个分块")
+                            return True
+                            
+                        except Exception as e:
+                            cursor.execute("ROLLBACK")
+                            raise e
+                            
+            except sqlite3.OperationalError as e:
+                if "database is locked" in str(e) and attempt < max_retries - 1:
+                    wait_time = 0.5 * (2 ** attempt)
+                    print(f"⚠️ 数据库锁定，{wait_time}秒后重试 (第{attempt + 1}次)...")
+                    await asyncio.sleep(wait_time)
+                    continue
+                else:
+                    print(f"❌ 保存分块失败: {e}")
+                    return False
             except Exception as e:
                 print(f"❌ 保存分块失败: {e}")
-                return False
+                if attempt == max_retries - 1:
+                    return False
+                await asyncio.sleep(0.1)
+        
+        return False
     
     async def generate_embedding(self, text: str) -> List[float]:
-        """使用Ollama生成向量嵌入"""
-        try:
-            # 连接Ollama API
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.post(
-                    "http://localhost:11434/api/embeddings",
-                    json={
-                        "model": "qwen2:7b",
-                        "prompt": text
-                    }
+        """使用Ollama生成向量嵌入 - 使用requests库替代httpx"""
+        max_retries = 3
+        
+        for attempt in range(max_retries):
+            try:
+                # 使用requests库配置重试策略
+                import asyncio  # 确保在循环内导入
+                session = requests.Session()
+                retry_strategy = Retry(
+                    total=3,
+                    connect=3,
+                    read=3,
+                    status_forcelist=[429, 500, 502, 503, 504],
+                    backoff_factor=1
                 )
+                adapter = HTTPAdapter(max_retries=retry_strategy)
+                session.mount("http://", adapter)
+                session.mount("https://", adapter)
                 
+                # 在线程池中执行同步请求
+                import asyncio
+                from concurrent.futures import ThreadPoolExecutor
+                
+                def make_request():
+                    response = session.post(
+                        "http://localhost:11434/api/embeddings",
+                        json={
+                            "model": "nomic-embed-text",
+                            "prompt": text
+                        },
+                        headers={
+                            "Content-Type": "application/json",
+                            "Connection": "close"
+                        },
+                        timeout=(30, 120)  # (连接超时, 读取超时)
+                    )
+                    return response
+                
+                # 异步执行同步请求
+                loop = asyncio.get_event_loop()
+                with ThreadPoolExecutor() as executor:
+                    response = await loop.run_in_executor(executor, make_request)
+                    
                 if response.status_code == 200:
                     data = response.json()
                     embedding = data.get("embedding", [])
-                    print(f"✅ 生成向量嵌入: {len(embedding)}维")
-                    return embedding
+                    if embedding and len(embedding) > 0:
+                        print(f"✅ 生成向量嵌入成功: {len(embedding)}维")
+                        return embedding
+                    else:
+                        print(f"⚠️ 嵌入响应为空: {data}")
                 else:
-                    print(f"⚠️ Ollama API调用失败: {response.status_code}")
-                    # 返回模拟向量
-                    return [0.1] * 1024
+                    print(f"⚠️ 嵌入API调用失败: {response.status_code} - {response.text}")
                     
-        except Exception as e:
-            print(f"⚠️ 向量嵌入生成失败: {e}，使用模拟向量")
-            # 返回模拟向量
-            return [0.1] * 1024
+                    # 如果模型不存在，尝试下载
+                    if response.status_code == 404:
+                        print("⚠️ 模型不存在，尝试下载...")
+                        def pull_model():
+                            pull_response = session.post(
+                                "http://localhost:11434/api/pull",
+                                json={"name": "nomic-embed-text"},
+                                timeout=(30, 300)
+                            )
+                            return pull_response
+                        
+                        pull_response = await loop.run_in_executor(executor, pull_model)
+                        
+                        if pull_response.status_code == 200:
+                            print("✅ 模型下载成功，重试生成嵌入")
+                            await asyncio.sleep(2)  # 等待模型加载
+                            continue  # 重试
+                        else:
+                            print(f"❌ 模型下载失败: {pull_response.status_code}")
+                
+                session.close()
+                    
+            except requests.exceptions.Timeout:
+                print(f"⚠️ 嵌入API超时，第{attempt + 1}次重试...")
+            except Exception as e:
+                print(f"⚠️ 嵌入生成异常: {e}，第{attempt + 1}次重试...")
+            
+            if attempt < max_retries - 1:
+                import asyncio  # 确保在需要时导入
+                await asyncio.sleep(1 * (attempt + 1))  # 递增延迟
+        
+        # 所有重试都失败，返回模拟向量
+        print("⚠️ 所有嵌入方法失败，使用模拟向量")
+        return [0.1] * 768  # 使用768维模拟向量（nomic-embed-text的标准维度）
     
     def get_documents(self) -> List[Dict[str, Any]]:
         """获取所有文档（线程安全）"""
@@ -412,28 +567,10 @@ class VectorStore:
             return [content] if len(content) < 1500 else [content[i:i+1000] for i in range(0, len(content), 1000)]
     
     async def _optimize_chunks_with_ollama(self, chunks: List[str]) -> List[str]:
-        """使用Ollama优化分块（可选功能）"""
-        try:
-            # 调用Ollama分析文档结构和内容
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.post(
-                    "http://localhost:11434/api/generate",
-                    json={
-                        "model": "qwen2:7b",
-                        "prompt": f"请分析以下文档内容，建议更好的分块方式：\n{chunks[0][:500]}...",
-                        "stream": False
-                    }
-                )
-                
-                if response.status_code == 200:
-                    # 暂时返回原始分块，后续可以根据AI建议优化
-                    return chunks
-                else:
-                    return chunks
-                    
-        except Exception as e:
-            print(f"⚠️ Ollama分块优化失败: {e}")
-            return chunks
+        """使用Ollama优化分块（可选功能）- 暂时禁用以加快处理速度"""
+        # 暂时跳过Ollama分块优化，直接返回原始分块
+        print("📝 跳过Ollama分块优化，使用基础分块")
+        return chunks
     
     def get_documents(self) -> List[Dict[str, Any]]:
         """获取所有文档"""
@@ -450,6 +587,165 @@ class VectorStore:
     def get_document_content(self, doc_id: str) -> Optional[str]:
         """获取文档完整内容"""
         return self.db.get_document_content(doc_id)
+    
+    async def search_similar_documents(self, query: str, max_results: int = 10, min_similarity: float = 0.0) -> List[Dict[str, Any]]:
+        """基于向量相似度搜索文档"""
+        try:
+            print(f"🔍 开始向量相似度搜索: '{query}'")
+            
+            # 1. 为查询生成向量
+            query_embedding = await self.db.generate_embedding(query)
+            if not query_embedding or all(x == 0.1 for x in query_embedding[:10]):  # 检查是否是模拟向量
+                print("⚠️ 查询向量生成失败，回退到关键词搜索")
+                return self._fallback_text_search(query, max_results)
+            
+            # 2. 从数据库获取所有文档和它们的分块向量
+            with self.db.lock:
+                try:
+                    with self.db.get_connection() as conn:
+                        cursor = conn.cursor()
+                        
+                        # 获取所有文档分块及其向量
+                        cursor.execute("""
+                            SELECT dc.document_id, dc.content, dc.embedding_vector, 
+                                   d.title, d.filename, d.category, d.tags, d.upload_time, 
+                                   d.status, d.chunks_count, d.processing_info, d.content_preview
+                            FROM document_chunks dc
+                            JOIN documents d ON dc.document_id = d.id
+                            WHERE d.status = 'completed' AND dc.embedding_vector IS NOT NULL
+                        """)
+                        
+                        chunk_data = cursor.fetchall()
+                        
+                        if not chunk_data:
+                            print("⚠️ 没有找到可搜索的向量化文档")
+                            return self._fallback_text_search(query, max_results)
+                        
+                        # 3. 计算相似度
+                        similarities = []
+                        doc_scores = {}  # 文档ID -> 最高相似度分数
+                        
+                        for row in chunk_data:
+                            doc_id, content, embedding_str, title, filename, category, tags_str, upload_time, status, chunks_count, processing_info_str, content_preview = row
+                            
+                            try:
+                                # 解析向量
+                                chunk_embedding = json.loads(embedding_str) if embedding_str else []
+                                if not chunk_embedding:
+                                    continue
+                                
+                                # 计算余弦相似度
+                                similarity = self._cosine_similarity(query_embedding, chunk_embedding)
+                                
+                                # 更新文档的最高相似度分数
+                                if doc_id not in doc_scores or similarity > doc_scores[doc_id]['similarity']:
+                                    doc_scores[doc_id] = {
+                                        'similarity': similarity,
+                                        'matched_content': content[:200] + "...",
+                                        'doc_info': {
+                                            'id': doc_id,
+                                            'title': title,
+                                            'file_name': filename,
+                                            'category': category,
+                                            'tags': json.loads(tags_str) if tags_str else [],
+                                            'upload_time': upload_time,
+                                            'status': status,
+                                            'chunks_count': chunks_count,
+                                            'processing_info': json.loads(processing_info_str) if processing_info_str else {},
+                                            'content_preview': content_preview or ""
+                                        }
+                                    }
+                                
+                            except Exception as e:
+                                print(f"⚠️ 处理文档分块失败: {e}")
+                                continue
+                        
+                        # 4. 过滤和排序结果
+                        filtered_results = []
+                        for doc_id, score_data in doc_scores.items():
+                            if score_data['similarity'] >= min_similarity:
+                                result_doc = score_data['doc_info'].copy()
+                                result_doc['similarity_score'] = score_data['similarity']
+                                result_doc['matched_content'] = score_data['matched_content']
+                                filtered_results.append(result_doc)
+                        
+                        # 按相似度排序
+                        filtered_results.sort(key=lambda x: x['similarity_score'], reverse=True)
+                        
+                        # 限制结果数量
+                        final_results = filtered_results[:max_results]
+                        
+                        print(f"🎯 向量搜索完成: 找到 {len(final_results)} 个相关文档")
+                        for i, result in enumerate(final_results[:3]):  # 显示前3个结果
+                            print(f"   {i+1}. {result['title']} (相似度: {result['similarity_score']:.3f})")
+                        
+                        return final_results
+                        
+                except Exception as e:
+                    print(f"❌ 数据库查询失败: {e}")
+                    return self._fallback_text_search(query, max_results)
+        
+        except Exception as e:
+            print(f"❌ 向量搜索失败: {e}")
+            return self._fallback_text_search(query, max_results)
+    
+    def _cosine_similarity(self, vec1: List[float], vec2: List[float]) -> float:
+        """计算两个向量的余弦相似度"""
+        try:
+            import math
+            
+            # 确保向量长度一致
+            min_len = min(len(vec1), len(vec2))
+            if min_len == 0:
+                return 0.0
+            
+            vec1 = vec1[:min_len]
+            vec2 = vec2[:min_len]
+            
+            # 计算点积
+            dot_product = sum(a * b for a, b in zip(vec1, vec2))
+            
+            # 计算模长
+            magnitude1 = math.sqrt(sum(a * a for a in vec1))
+            magnitude2 = math.sqrt(sum(a * a for a in vec2))
+            
+            if magnitude1 == 0 or magnitude2 == 0:
+                return 0.0
+            
+            # 余弦相似度
+            similarity = dot_product / (magnitude1 * magnitude2)
+            return max(0.0, min(1.0, similarity))  # 限制在[0,1]范围内
+            
+        except Exception as e:
+            print(f"⚠️ 计算相似度失败: {e}")
+            return 0.0
+    
+    def _fallback_text_search(self, query: str, max_results: int) -> List[Dict[str, Any]]:
+        """回退到文本关键词搜索"""
+        print(f"🔤 使用文本关键词搜索: '{query}'")
+        
+        documents = self.get_documents()
+        filtered_docs = []
+        
+        query_lower = query.lower()
+        for doc in documents:
+            # 在标题和文件名中搜索
+            if (query_lower in doc.get('title', '').lower() or 
+                query_lower in doc.get('file_name', '').lower() or
+                query_lower in doc.get('content_preview', '').lower()):
+                
+                # 添加文本匹配分数
+                doc['similarity_score'] = 0.5  # 给文本匹配一个固定分数
+                doc['matched_content'] = doc.get('content_preview', '')[:200] + "..."
+                filtered_docs.append(doc)
+        
+        # 按标题匹配优先级排序
+        filtered_docs.sort(key=lambda x: (
+            query_lower in x.get('title', '').lower(),
+            query_lower in x.get('file_name', '').lower()
+        ), reverse=True)
+        
+        return filtered_docs[:max_results]
 
 # 创建 FastAPI 应用
 app = FastAPI(
@@ -789,20 +1085,29 @@ async def get_tags():
 
 @app.post("/api/v1/knowledge/documents/search")
 async def search_documents(search_request: dict):
-    """搜索文档（兼容前端）"""
+    """搜索文档（兼容前端）- 支持向量相似度搜索"""
     try:
         query = search_request.get('query', '')
         category = search_request.get('category')
         tags = search_request.get('tags', [])
+        max_results = search_request.get('max_results', 10)
+        min_similarity = search_request.get('min_similarity', 0.0)
+        
+        print(f"🔍 搜索查询: '{query}'")
         
         documents = vector_store.get_documents()
-        filtered_docs = []
         
-        for doc in documents:
-            # 按查询关键词过滤
-            if query and query.lower() not in doc.get('title', '').lower() and query.lower() not in doc.get('file_name', '').lower():
-                continue
-            
+        if not query:
+            # 无查询词时返回所有文档
+            filtered_docs = documents
+        else:
+            # 使用向量相似度搜索
+            search_results = await vector_store.search_similar_documents(query, max_results, min_similarity)
+            filtered_docs = search_results
+        
+        # 应用额外的过滤条件
+        final_docs = []
+        for doc in filtered_docs:
             # 按分类过滤
             if category and doc.get('category') != category:
                 continue
@@ -813,14 +1118,19 @@ async def search_documents(search_request: dict):
                 if not any(tag in doc_tags for tag in tags):
                     continue
             
-            filtered_docs.append(doc)
+            final_docs.append(doc)
+        
+        print(f"🎯 搜索结果: 找到 {len(final_docs)} 个相关文档")
         
         return {
+            "success": True,  # 为兼容主服务器
             "code": 200,
             "message": "success",
             "data": {
-                "documents": filtered_docs,
-                "total": len(filtered_docs)
+                "documents": final_docs,
+                "results": final_docs,  # 为兼容主服务器
+                "total": len(final_docs),
+                "search_type": "vector_similarity" if query else "filter_only"
             }
         }
         
