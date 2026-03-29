@@ -1,0 +1,353 @@
+"""
+Ollama大模型客户端
+"""
+import json
+import asyncio
+import sys
+from typing import Dict, List, Optional, AsyncGenerator, Any
+import httpx
+from app.core.config import settings
+from app.core.logging import get_logger
+from app.services.cache.decorators import cache_result
+
+logger = get_logger(__name__)
+
+
+class OllamaClient:
+    """Ollama客户端"""
+    
+    def __init__(self, base_url: Optional[str] = None, timeout: Optional[int] = None):
+        self.base_url = base_url or settings.ollama.base_url
+        self.timeout = timeout or settings.ollama.timeout
+        self.read_timeout = getattr(settings.ollama, 'read_timeout', 600)
+        self.connect_timeout = getattr(settings.ollama, 'connect_timeout', 30)
+        self.default_model = settings.ollama.default_model
+        self.max_retries = settings.ollama.max_retries
+        
+        # HTTP客户端配置 - 使用更长的超时设置
+        self.client = httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=httpx.Timeout(
+                timeout=self.timeout,
+                read=self.read_timeout,  # 读取超时10分钟
+                connect=self.connect_timeout  # 连接超时30秒
+            ),
+            limits=httpx.Limits(max_connections=10, max_keepalive_connections=5)
+        )
+    
+    async def __aenter__(self):
+        return self
+    
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        await self.close()
+    
+    async def close(self):
+        """关闭客户端"""
+        await self.client.aclose()
+    
+    async def health_check(self) -> bool:
+        """健康检查"""
+        try:
+            response = await self.client.get("/api/tags", timeout=5.0)
+            return response.status_code == 200
+        except Exception as e:
+            logger.error("Ollama health check failed", error=str(e))
+            return False
+    
+    async def list_models(self) -> List[Dict[str, Any]]:
+        """获取可用模型列表"""
+        try:
+            response = await self.client.get("/api/tags")
+            response.raise_for_status()
+            data = response.json()
+            return data.get("models", [])
+        except Exception as e:
+            logger.error("Failed to list models", error=str(e))
+            return []
+    
+    async def pull_model(self, model_name: str) -> bool:
+        """拉取模型"""
+        try:
+            payload = {"name": model_name}
+            response = await self.client.post("/api/pull", json=payload)
+            response.raise_for_status()
+            
+            # 流式响应处理模型下载进度
+            async for line in response.aiter_lines():
+                if line:
+                    try:
+                        data = json.loads(line)
+                        if data.get("status") == "success":
+                            logger.info("Model pulled successfully", model=model_name)
+                            return True
+                    except json.JSONDecodeError:
+                        continue
+            
+            return False
+        except Exception as e:
+            logger.error("Failed to pull model", model=model_name, error=str(e))
+            return False
+    
+    async def generate(
+        self,
+        prompt: str,
+        model: Optional[str] = None,
+        system: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None,
+        stream: bool = False,
+        **kwargs
+    ) -> Dict[str, Any]:
+        """生成文本"""
+        model = model or self.default_model
+        
+        payload = {
+            "model": model,
+            "prompt": prompt,
+            "stream": stream,
+            "options": {
+                "temperature": temperature,
+                **({"num_predict": max_tokens} if max_tokens else {}),
+                **kwargs
+            }
+        }
+        
+        if system:
+            payload["system"] = system
+        
+        try:
+            response = await self.client.post("/api/generate", json=payload)
+            response.raise_for_status()
+            
+            if stream:
+                return {"response": self._stream_response(response)}
+            else:
+                data = response.json()
+                return {
+                    "response": data.get("response", ""),
+                    "model": model,
+                    "total_duration": data.get("total_duration", 0),
+                    "load_duration": data.get("load_duration", 0),
+                    "prompt_eval_count": data.get("prompt_eval_count", 0),
+                    "eval_count": data.get("eval_count", 0)
+                }
+        
+        except Exception as e:
+            logger.error("Generation failed", model=model, error=str(e))
+            raise
+    
+    async def _stream_response(self, response: httpx.Response) -> AsyncGenerator[str, None]:
+        """处理流式响应 - 优化版本，解决缓冲延迟问题"""
+        try:
+            print("🔥 OLLAMA: Starting stream response processing")
+            sys.stdout.flush()
+            logger.debug("Starting stream response processing")
+            
+            line_count = 0
+            chunk_count = 0
+            buffer = ""
+            
+            # 使用更激进的流式读取策略，增加超时处理
+            try:
+                async for raw_chunk in response.aiter_bytes(chunk_size=1024):
+                    if raw_chunk:
+                        # 转换为字符串并添加到缓冲区
+                        chunk_str = raw_chunk.decode('utf-8', errors='ignore')
+                        buffer += chunk_str
+                        
+                        # 处理缓冲区中的完整行
+                        while '\n' in buffer:
+                            line, buffer = buffer.split('\n', 1)
+                            line = line.strip()
+                            
+                            if line:
+                                line_count += 1
+                                try:
+                                    data = json.loads(line)
+                                    if "response" in data:
+                                        chunk = data["response"]
+                                        if chunk:  # 只返回非空内容
+                                            chunk_count += 1
+                                            print(f"🔥 OLLAMA: Yielding chunk {chunk_count}: '{chunk[:10]}...'")
+                                            sys.stdout.flush()
+                                            sys.stderr.flush()
+                                            
+                                            logger.debug(f"Ollama yielding chunk {chunk_count}: '{chunk[:10]}...'")
+                                            # 强制刷新日志输出
+                                            sys.stdout.flush()
+                                            yield chunk
+                                            
+                                            # 强制交出控制权，确保立即发送
+                                            await asyncio.sleep(0)
+                                            
+                                    if data.get("done", False):
+                                        print(f"🔥 OLLAMA: Stream completed with done flag, total chunks: {chunk_count}")
+                                        sys.stdout.flush()
+                                        logger.debug(f"Stream completed with done flag, total chunks: {chunk_count}")
+                                        return
+                                except json.JSONDecodeError as e:
+                                    logger.warning(f"JSON decode error on line {line_count}: {e}")
+                                    continue
+            except asyncio.TimeoutError:
+                logger.error("Stream response timeout")
+                raise Exception("ReadTimeout: 流式响应读取超时")
+            except Exception as e:
+                logger.error(f"Stream response read error: {e}")
+                raise Exception(f"ReadTimeout: {str(e)}")
+            
+            # 处理最后的缓冲区内容（如果有）
+            if buffer.strip():
+                try:
+                    data = json.loads(buffer.strip())
+                    if "response" in data:
+                        chunk = data["response"]
+                        if chunk:
+                            chunk_count += 1
+                            print(f"🔥 OLLAMA: Final chunk {chunk_count}: '{chunk[:10]}...'")
+                            sys.stdout.flush()
+                            yield chunk
+                except json.JSONDecodeError:
+                    pass
+            
+            print(f"🔥 OLLAMA: Stream processing completed, total lines: {line_count}, chunks: {chunk_count}")
+            sys.stdout.flush()
+            logger.debug(f"Stream processing completed, total lines: {line_count}, chunks: {chunk_count}")
+            
+        except Exception as e:
+            print(f"🔥 OLLAMA: Stream response error: {str(e)}")
+            sys.stdout.flush()
+            logger.error("Stream response error", error=str(e))
+            # 重新抛出更明确的错误信息
+            if "timeout" in str(e).lower() or "ReadTimeout" in str(e):
+                raise Exception(f"ReadTimeout: Ollama流式响应超时 - {str(e)}")
+            else:
+                raise Exception(f"ReadTimeout: Ollama流式响应错误 - {str(e)}")
+    
+    async def chat(
+        self,
+        messages: List[Dict[str, str]],
+        model: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None,
+        stream: bool = False,
+        **kwargs
+    ) -> Dict[str, Any]:
+        """对话生成"""
+        model = model or self.default_model
+        
+        payload = {
+            "model": model,
+            "messages": messages,
+            "stream": stream,
+            "options": {
+                "temperature": temperature,
+                **({"num_predict": max_tokens} if max_tokens else {}),
+                **kwargs
+            }
+        }
+        
+        try:
+            response = await self.client.post("/api/chat", json=payload)
+            response.raise_for_status()
+            
+            if stream:
+                return {"response": self._stream_chat_response(response)}
+            else:
+                data = response.json()
+                return {
+                    "message": data.get("message", {}),
+                    "model": model,
+                    "total_duration": data.get("total_duration", 0),
+                    "prompt_eval_count": data.get("prompt_eval_count", 0),
+                    "eval_count": data.get("eval_count", 0)
+                }
+        
+        except Exception as e:
+            logger.error("Chat failed", model=model, error=str(e))
+            raise
+    
+    async def _stream_chat_response(self, response: httpx.Response) -> AsyncGenerator[Dict[str, Any], None]:
+        """处理流式对话响应"""
+        try:
+            async for line in response.aiter_lines():
+                if line:
+                    try:
+                        data = json.loads(line)
+                        if "message" in data:
+                            yield data["message"]
+                        if data.get("done", False):
+                            break
+                    except json.JSONDecodeError:
+                        continue
+        except Exception as e:
+            logger.error("Stream chat response error", error=str(e))
+    
+    async def embeddings(
+        self,
+        prompt: str,
+        model: Optional[str] = None
+    ) -> List[float]:
+        """生成嵌入向量"""
+        model = model or "all-minilm"  # 默认嵌入模型
+        
+        payload = {
+            "model": model,
+            "prompt": prompt
+        }
+        
+        try:
+            response = await self.client.post("/api/embeddings", json=payload)
+            response.raise_for_status()
+            data = response.json()
+            return data.get("embedding", [])
+        
+        except Exception as e:
+            logger.error("Embeddings failed", model=model, error=str(e))
+            return []
+    
+    async def generate_with_retry(self, *args, **kwargs) -> Dict[str, Any]:
+        """带重试的生成"""
+        last_exception = None
+        
+        for attempt in range(self.max_retries):
+            try:
+                return await self.generate(*args, **kwargs)
+            except Exception as e:
+                last_exception = e
+                logger.warning(
+                    "Generation attempt failed",
+                    attempt=attempt + 1,
+                    max_retries=self.max_retries,
+                    error=str(e)
+                )
+                
+                if attempt < self.max_retries - 1:
+                    # 指数退避
+                    await asyncio.sleep(2 ** attempt)
+        
+        # 所有重试都失败
+        logger.error("All generation attempts failed", error=str(last_exception))
+        if last_exception:
+            raise last_exception
+        else:
+            raise Exception("All generation attempts failed with unknown error")
+
+
+# 全局Ollama客户端实例
+_ollama_client: Optional[OllamaClient] = None
+
+
+async def get_ollama_client() -> OllamaClient:
+    """获取Ollama客户端实例"""
+    global _ollama_client
+    if _ollama_client is None:
+        _ollama_client = OllamaClient()
+    return _ollama_client
+
+
+async def close_ollama_client():
+    """关闭Ollama客户端"""
+    global _ollama_client
+    if _ollama_client:
+        await _ollama_client.close()
+        _ollama_client = None

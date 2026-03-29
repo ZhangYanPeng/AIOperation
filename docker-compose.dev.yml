@@ -1,0 +1,67 @@
+version: '3.8'
+
+services:
+  # 仅启动基础服务用于开发
+  postgres:
+    image: postgres:15
+    container_name: ai_operation_postgres_dev
+    environment:
+      POSTGRES_DB: ai_operation
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: ai_operation_redis_dev
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_dev_data:/data
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    container_name: ai_operation_zookeeper_dev
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    container_name: ai_operation_kafka_dev
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+  chroma:
+    image: chromadb/chroma:latest
+    container_name: ai_operation_chroma_dev
+    ports:
+      - "8000:8000"
+    volumes:
+      - chroma_dev_data:/chroma/chroma
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ai_operation_ollama_dev
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_dev_data:/root/.ollama
+
+volumes:
+  postgres_dev_data:
+  redis_dev_data:
+  chroma_dev_data:
+  ollama_dev_data:

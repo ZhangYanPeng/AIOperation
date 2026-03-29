@@ -1,0 +1,1182 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Input, Button, Card, message, Empty, Spin, Tag, Alert } from 'antd';
+import { SendOutlined, RobotOutlined, UserOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { diagnosisService, DiagnosisSession, StreamChatRequest } from '../services/diagnosis';
+
+const { TextArea } = Input;
+
+// 添加打字机光标动画样式
+const typingCursorStyle = `
+  @keyframes blink {
+    0%, 50% { opacity: 1; }
+    51%, 100% { opacity: 0; }
+  }
+  .typing-cursor {
+    animation: blink 1s infinite;
+  }
+`;
+
+// 动态添加样式到页面
+if (typeof document !== 'undefined') {
+  const style = document.createElement('style');
+  style.textContent = typingCursorStyle;
+  document.head.appendChild(style);
+}
+
+interface Message {
+  id: string;
+  type: 'user' | 'assistant' | 'system' | 'thinking' | 'action_plan';
+  content: string;
+  timestamp: number;
+  metadata?: any;
+  isStreaming?: boolean;
+}
+
+interface ChatInterfaceProps {
+  session: DiagnosisSession | null;
+  onNewSession: (session: DiagnosisSession) => void;
+}
+
+const ChatInterface: React.FC<ChatInterfaceProps> = ({ session, onNewSession }) => {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [inputValue, setInputValue] = useState('');
+  const [loading, setLoading] = useState(false);
+  
+  // 格式化旧的action_plan响应为显示内容
+  const formatActionPlanContent = (event: any): string => {
+    const analysis = event.analysis || '正在分析问题...';
+    const nextSteps = event.next_steps || [];
+    
+    let content = `🔍 问题分析：${analysis}\n\n`;
+    
+    if (nextSteps.length > 0) {
+      // 为适应逐步引导式诊断，只显示第一个步骤
+      const firstStep = nextSteps[0];
+      content += '🎯 下一步操作：\n';
+      const desc = firstStep.description || '未知步骤';
+      const actionType = firstStep.action_type === 'auto_execution' ? '⚙️ 自动执行' : '📝 手动执行';
+      content += `${desc}\n\n`;
+      content += `${actionType}`;
+      if (firstStep.command) {
+        content += `
+
+💻 执行命令：
+\`\`\`
+${firstStep.command}
+\`\`\`
+`;
+      }
+      if (firstStep.tips) {
+        content += `\n💡 提示：${firstStep.tips}\n`;
+      }
+      content += '\n👉 **请按照上述步骤执行，然后输入执行结果或新问题**';
+    }
+    
+    return content;
+  };
+  
+  const formatNextStepContent = (event: any): string => {
+    const analysis = event.analysis || '正在分析问题...';
+    const step = event.step || {};
+    
+    let content = `🔍 问题分析：${analysis}\n\n`;
+    
+    if (step.description) {
+      content += '🎯 下一步操作：\n';
+      content += `${step.description}\n\n`;
+      
+      const actionType = step.action_type === 'auto_execution' ? '⚙️ 自动执行' : '📝 手动执行';
+      content += `${actionType}`;
+      
+      if (step.command) {
+        content += `
+
+💻 执行命令：
+\`\`\`
+${step.command}
+\`\`\`
+`;
+      }
+      
+      if (step.tips) {
+        content += `\n💡 提示：${step.tips}\n`;
+      }
+      
+      content += '\n👉 **请按照上述步骤执行，然后输入执行结果或新问题**';
+    }
+    
+    return content;
+  };
+
+  // 智能识别执行结果（简化版：已有会话中的后续输入都是执行结果）
+  const detectExecutionResult = (content: string, messages: Message[]): boolean => {
+    // 获取最后一个助手消息
+    const lastAssistantMessage = messages.filter(m => m.type === 'assistant').pop();
+    
+    // 如果没有助手消息，说明是第一次交互，不是执行结果
+    if (!lastAssistantMessage) {
+      return false;
+    }
+    
+    // 检查助手消息是否包含步骤指导
+    const hasStepGuidance = lastAssistantMessage.content.includes('👉 **请按照上述步骤执行') ||
+                           lastAssistantMessage.content.includes('下一步操作') ||
+                           lastAssistantMessage.content.includes('执行命令');
+    
+    console.log('🔍 执行结果检测:', {
+      userInput: content,
+      hasAssistantMessage: !!lastAssistantMessage,
+      hasStepGuidance: hasStepGuidance,
+      result: hasStepGuidance // 简化逻辑：有步骤指导就认为后续输入是执行结果
+    });
+    
+    // 简化逻辑：如果上一条消息包含步骤指导，就认为用户输入是执行结果
+    return hasStepGuidance;
+  };
+  
+  // 构建会话上下文
+  const buildSessionContext = (messages: Message[], lastAssistantMessage?: Message) => {
+    const userMessages = messages.filter(m => m.type === 'user');
+    const assistantMessages = messages.filter(m => m.type === 'assistant');
+    
+    return {
+      step_count: assistantMessages.length, // 当前步骤数
+      original_problem: userMessages[0]?.content || '', // 初始问题
+      previous_steps: assistantMessages.map((msg, index) => ({
+        step_number: index + 1,
+        analysis: msg.content.split('\n\n')[0] || '',
+        action: msg.content,
+        timestamp: msg.timestamp
+      })),
+      last_step_metadata: lastAssistantMessage?.metadata || {},
+      conversation_length: messages.length
+    };
+  };
+  const [streaming, setStreaming] = useState(false);
+  const [forceUpdate, setForceUpdate] = useState(0); // 强制重新渲染
+  const [streamingContent, setStreamingContent] = useState<string>(''); // 流式内容
+  const [streamingMessageId, setStreamingMessageId] = useState<string>(''); // 流式消息ID
+<<<<<<< HEAD
+  const [inputDisabled, setInputDisabled] = useState(false); // 明确的输入框禁用状态
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<any>(null); // 输入框引用
+
+  // 状态监听和自动恢复机制
+  useEffect(() => {
+    const checkStates = () => {
+      const isBlocked = streaming || loading;
+      setInputDisabled(isBlocked);
+      
+      if (!isBlocked && inputRef.current) {
+        // 确保输入框可用
+        inputRef.current.focus();
+      }
+      
+      // 移除频繁的状态检查日志以避免控制台污染
+      // console.log('🔍 状态检查:', { streaming, loading, inputDisabled: isBlocked });
+    };
+    
+    // 每500ms检查一次状态
+    const interval = setInterval(checkStates, 500);
+    
+    return () => clearInterval(interval);
+  }, [streaming, loading]);
+  
+  // 专门监听消息变化，检测AI回复完成
+  useEffect(() => {
+    const lastMessage = messages[messages.length - 1];
+    if (lastMessage && lastMessage.type === 'assistant' && !lastMessage.isStreaming) {
+      console.log('🎯 检测到AI回复完成，确保状态重置');
+      
+      // 延迟检查并重置状态
+      setTimeout(() => {
+        if (streaming || loading) {
+          console.log('⚠️ 检测到状态异常，自动修复');
+          setStreaming(false);
+          setLoading(false);
+          setStreamingContent('');
+          setStreamingMessageId('');
+          setInputDisabled(false);
+        }
+      }, 1000); // 1秒后检查
+    }
+  }, [messages, streaming, loading]);
+
+  useEffect(() => {
+    if (session) {
+      // 为新创建的会话添加小延迟，确保数据库事务已提交
+      const isNewSession = !session.created_at || 
+        (new Date().getTime() - new Date(session.created_at).getTime()) < 5000;
+      
+      if (isNewSession) {
+        // 新会话延迟 500ms 再加载消息
+        setTimeout(() => {
+          loadSessionMessages();
+        }, 500);
+      } else {
+        loadSessionMessages();
+      }
+    } else {
+      setMessages([]);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, streamingContent]); // 添加streamingContent依赖
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const loadSessionMessages = async (retryCount = 0) => {
+    if (!session) return;
+
+    // 防御性编程：安全获取session ID
+    const sessionId = session.id || session.session_id;
+    if (!sessionId) {
+      console.error('❌ 无法加载消息，会话 ID 为空');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      console.log('🔄 开始加载会话消息，会话ID:', sessionId, '重试次数:', retryCount);
+      const sessionDetail = await diagnosisService.getSession(sessionId);
+      console.log('📨 收到会话详情:', sessionDetail);
+      
+      // 根据后端的 DiagnosisSessionDetail 结构，应该直接使用 sessionDetail.session 和 sessionDetail.messages
+      const sessionMessages = (sessionDetail.messages || []).map((msg: any) => ({
+        id: msg.id,
+        type: msg.message_type === 'user' ? 'user' : 'assistant',
+        content: msg.content,
+        timestamp: new Date(msg.created_at).getTime(),
+        metadata: msg.metadata
+      }));
+      
+      console.log('✅ 成功加载消息数量:', sessionMessages.length);
+      setMessages(sessionMessages);
+      
+      // 如果是新建会话且没有消息，显示欢迎信息
+      if (sessionMessages.length === 0) {
+        console.log('ℹ️ 新建会话，显示欢迎消息');
+        const welcomeMessage: Message = {
+          id: 'welcome-' + Date.now(),
+          type: 'assistant',
+          content: '您好！我是运维智能诊断助手。请描述您遇到的问题，我会为您提供专业的诊断建议。',
+          timestamp: Date.now()
+        };
+        setMessages([welcomeMessage]);
+      }
+    } catch (error: any) {
+      console.error('❌ 加载会话消息失败:', error);
+      const errorMessage = error.response?.data?.detail || error.response?.data?.message || error.message || '加载会话消息失败';
+      
+      // 根据不同的错误类型给出不同的提示
+      if (error.response?.status === 404) {
+        // 对于404错误，如果是新创建的会话，尝试重试
+        const isNewSession = !session.created_at || 
+          (new Date().getTime() - new Date(session.created_at).getTime()) < 10000;
+        
+        if (isNewSession && retryCount < 3) {
+          console.log('🔄 新会话404错误，1秒后重试...', '重试次数:', retryCount + 1);
+          setTimeout(() => {
+            loadSessionMessages(retryCount + 1);
+          }, 1000);
+          return;
+        } else {
+          message.error('会话不存在，请重新创建会话');
+        }
+      } else if (error.response?.status === 401) {
+        message.error('登录已过期，请重新登录');
+      } else {
+        message.error(errorMessage);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleTestOllamaStream = async () => {
+    console.log('🧪 开始测试Ollama直接流式响应');
+    setLoading(true);
+    setStreaming(true);
+    
+    // 清空当前的流式内容
+    setStreamingContent('');
+    const testMessageId = 'ollama-test-' + Date.now();
+    setStreamingMessageId(testMessageId);
+    
+    // 添加测试消息
+    const testMessage: Message = {
+      id: testMessageId,
+      type: 'assistant',
+      content: '🧪 开始Ollama直接测试...',
+      timestamp: Date.now(),
+      isStreaming: true
+    };
+    
+    setMessages(prev => [...prev, testMessage]);
+    
+    try {
+      const response = await fetch('http://localhost:8000/api/v1/diagnosis/test-ollama-stream', {
+        method: 'GET',
+        headers: {
+          'Accept': 'text/event-stream',
+          'Cache-Control': 'no-cache'
+        }
+      });
+      
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+      
+      const reader = response.body?.getReader();
+      if (!reader) {
+        throw new Error('无法获取流式响应读取器');
+      }
+      
+      let testContent = '';
+      const decoder = new TextDecoder();
+      
+      console.log('🧪 开始读取Ollama流式响应...');
+      
+      while (true) {
+        const { done, value } = await reader.read();
+        
+        if (done) {
+          console.log('🧪 Ollama流式响应完成');
+          break;
+        }
+        
+        const chunk = decoder.decode(value, { stream: true });
+        console.log('🧪 收到chunk:', chunk);
+        
+        // 处理SSE数据
+        const lines = chunk.split('\n');
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            try {
+              const data = JSON.parse(line.slice(6));
+              console.log('🧪 解析SSE数据:', data);
+              
+              if (data.type === 'token') {
+                testContent += data.token;
+                setStreamingContent(testContent);
+                // 实时更新消息
+                setMessages(prev => 
+                  prev.map(msg => 
+                    msg.id === testMessageId
+                      ? { ...msg, content: testContent }
+                      : msg
+                  )
+                );
+              } else if (data.type === 'complete') {
+                console.log('🧪 Ollama测试完成:', data);
+                const finalContent = testContent + `
+
+✅ 测试完成！
+- 总耗时: ${data.total_time?.toFixed(2)}s
+- 首个token时间: ${data.time_to_first_token?.toFixed(2)}s
+- 总token数: ${data.total_tokens}`;
+                setStreamingContent(finalContent);
+                setMessages(prev => 
+                  prev.map(msg => 
+                    msg.id === testMessageId
+                      ? { ...msg, content: finalContent, isStreaming: false }
+                      : msg
+                  )
+                );
+              } else if (data.type === 'error') {
+                throw new Error(data.message);
+              }
+            } catch (e) {
+              console.log('🧪 非JSON行，忽略:', line);
+            }
+          }
+        }
+      }
+      
+    } catch (error: any) {
+      console.error('🧪 Ollama测试失败:', error);
+      const errorContent = `❌ Ollama测试失败: ${error.message}`;
+      setStreamingContent(errorContent);
+      setMessages(prev => 
+        prev.map(msg => 
+          msg.id === testMessageId
+            ? { ...msg, content: errorContent, isStreaming: false }
+            : msg
+        )
+      );
+    } finally {
+<<<<<<< HEAD
+      console.log('🧪 Ollama测试状态重置');
+      setLoading(false);
+      setStreaming(false);
+      setStreamingMessageId('');
+      setStreamingContent('');
+      
+      // 延迟确保状态重置
+      setTimeout(() => {
+        setStreaming(false);
+        setLoading(false);
+      }, 100);
+=======
+      setLoading(false);
+      setStreaming(false);
+      setStreamingMessageId('');
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+    }
+  };
+
+  const handleSendMessage = async () => {
+    if (!inputValue.trim()) {
+      message.error('请输入消息内容');
+      return;
+    }
+
+    if (!session) {
+      message.error('请先创建或选择一个会话');
+      return;
+    }
+
+    console.log('📤 开始发送消息:', inputValue.trim());
+    console.log('🎯 会话对象:', session);
+    console.log('🎯 会话 ID:', session?.id);
+    console.log('🎯 会话 ID 类型:', typeof session?.id);
+    
+    // 检查token
+    const token = localStorage.getItem('access_token');
+    console.log('🔑 当前token:', token ? '存在' : '不存在');
+    if (token) {
+      console.log('🔑 token预览:', token.substring(0, 50) + '...');
+    }
+
+    // 防御性编程：检查 session.id 是否存在
+    const sessionId = session.id || session.session_id;
+    if (!sessionId) {
+      console.error('❌ 会话 ID 为空:', session);
+      message.error('会话 ID 异常，请重新创建会话');
+      return;
+    }
+
+    console.log('🎯 使用会话 ID:', sessionId);
+
+    const userMessage: Message = {
+      id: Date.now().toString(),
+      type: 'user',
+      content: inputValue.trim(),
+      timestamp: Date.now()
+    };
+
+    // 创建流式响应消息的唯一ID
+    const currentStreamingMessageId = 'streaming-' + Date.now();
+    setStreamingMessageId(currentStreamingMessageId);
+    setStreamingContent('🤔 正在思考...');
+    
+    // 先添加用户消息，然后添加空的助手消息作为占位符
+    setMessages(prev => [
+      ...prev, 
+      userMessage,
+      {
+        id: currentStreamingMessageId,
+        type: 'assistant',
+        content: '🤔 正在思考...',
+        timestamp: Date.now(),
+        isStreaming: true
+      }
+    ]);
+    
+    setInputValue('');
+    setStreaming(true);
+<<<<<<< HEAD
+    
+    let noDataTimeout: NodeJS.Timeout | null = null;  // 在函数开始处声明
+    let streamCompleted = false;  // 提前声明完成标志
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+
+    try {
+      // 智能识别消息类型和上下文
+      const isExecutionResult = detectExecutionResult(userMessage.content, messages);
+      const lastAssistantMessage = messages.filter(m => m.type === 'assistant').pop();
+      const sessionContext = buildSessionContext(messages, lastAssistantMessage);
+      
+      console.log('🧠 消息类型识别结果:', {
+        userInput: userMessage.content,
+        isExecutionResult: isExecutionResult,
+        messageType: isExecutionResult ? 'execution_result' : 'user',
+        sessionContext: sessionContext
+      });
+      
+      const request: StreamChatRequest = {
+        message: userMessage.content,
+        message_type: isExecutionResult ? 'execution_result' : 'user',
+        context: {
+          timestamp: new Date().toISOString(),
+          is_execution_result: isExecutionResult,
+          session_context: sessionContext,
+          last_step: lastAssistantMessage?.metadata?.next_step || null,
+          step_count: sessionContext.step_count || 0
+        }
+      };
+
+      console.log('📞 发送请求:', request);
+      console.log('🎯 会话ID:', sessionId);
+      console.log('🔗 请求URL:', `/api/v1/diagnosis/sessions/${sessionId}/stream`);
+      
+      // 直接尝试流式端点，曾时跳过测试端点
+      console.log('⏳ 正在发送流式请求...');
+      // 使用强化的fetch reader，减少缓冲问题
+      console.log('⏳ 使用强化的fetch处理流式请求...');
+      
+      const response = await diagnosisService.streamChat(sessionId, request);
+      console.log('📨 收到响应:', response);
+      console.log('📊 响应状态:', response.status, response.statusText);
+      console.log('📋 响应头:', Object.fromEntries(response.headers.entries()));
+      
+      if (!response.ok) {
+        console.error('❌ 响应不正常:', response.status, response.statusText);
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+      
+      const reader = response.body?.getReader();
+      console.log('🗖 Reader对象:', reader);
+      
+      if (!reader) {
+        console.error('❌ 无法获取流式响应reader');
+        throw new Error('无法获取流式响应');
+      }
+
+      let assistantContent = '';
+      let executionSteps: any[] = [];
+      let chunkBuffer = '';
+      let isThinking = true;
+      let tokenCount = 0;
+      let lastChunkTime = Date.now();
+<<<<<<< HEAD
+      
+      // 设置超时检查，如果30秒内没有数据，自动结束
+      const resetTimeout = () => {
+        if (noDataTimeout) clearTimeout(noDataTimeout);
+        noDataTimeout = setTimeout(() => {
+          console.log('⏰ 流式响应超时，强制结束');
+          streamCompleted = true;
+        }, 300000);  // 5分钟超时（适配LLM响应时间）
+      };
+      
+      resetTimeout();  // 初始设置超时
+
+      console.log('🔄 开始读取流式数据...');
+      
+      while (true && !streamCompleted) {
+        console.log('🔁 等待下一个chunk...');
+        
+        try {
+          const { done, value } = await reader.read();
+          
+          const currentTime = Date.now();
+          const timeSinceLastChunk = currentTime - lastChunkTime;
+          console.log(`⏱️ 上次chunk距现在: ${timeSinceLastChunk}ms`);
+          lastChunkTime = currentTime;
+          resetTimeout();  // 每次收到数据时重置超时
+          
+          if (done) {
+            console.log('✅ 流式数据读取完成');
+            streamCompleted = true;
+            break;
+          }
+
+          const chunk = new TextDecoder().decode(value);
+          chunkBuffer += chunk;
+          console.log('📦 收到数据块 (字节数:', value.length, '):', chunk.substring(0, 100));
+          
+          // 即时处理可能跨越多个chunk的完整行
+          const lines = chunkBuffer.split('\n');
+          chunkBuffer = lines.pop() || '';
+
+          for (const line of lines) {
+            console.log('📝 处理行 (实时):', line);
+            if (line.startsWith('data: ')) {
+              const data = line.slice(6);
+              if (data === '[DONE]') {
+                console.log('🏁 收到完成信号');
+                streamCompleted = true;
+                break;
+              }
+
+              try {
+                const event = JSON.parse(data);
+                console.log('📋 解析事件 (实时):', event);
+                
+                switch (event.type) {
+                  case 'thinking':
+                    console.log('🤔 思考中 (实时):', event.message);
+                    const thinkingText = `🤔 ${event.message || '正在思考...'}`;
+                    
+                    setStreamingContent(thinkingText);
+                    setMessages(prev => 
+                      prev.map(msg => 
+                        msg.id === currentStreamingMessageId
+                          ? { ...msg, content: thinkingText }
+                          : msg
+                      )
+                    );
+                    break;
+                    
+                  case 'token':
+                    tokenCount++;
+                    console.log(`🔢 收到第${tokenCount}个token (实时):`, event.token);
+                    
+                    if (isThinking) {
+                      console.log('🔄 切换到token输出阶段 (实时)');
+                      isThinking = false;
+                      assistantContent = '';
+                    }
+                    
+                    assistantContent += event.token || '';
+                    console.log('🔢 累计内容长度 (实时):', assistantContent.length);
+                    
+                    setStreamingContent(assistantContent);
+                    setMessages(prev => {
+                      const updated = prev.map(msg => {
+                        if (msg.id === currentStreamingMessageId) {
+                          console.log('🔢 更新流式消息 (实时):', msg.id, '新内容长度:', assistantContent.length);
+                          return { ...msg, content: assistantContent };
+                        }
+                        return msg;
+                      });
+                      return updated;
+                    });
+                    break;
+                    
+                  case 'action_plan':
+                    console.log('🎯 收到完整计划 (实时):', event);
+                    // 为兼容性，处理旧的action_plan格式
+                    const actionPlanContent = formatActionPlanContent(event);
+                    assistantContent = actionPlanContent;
+                    setStreamingContent(assistantContent); // 更新流式内容
+                    // 也处理执行步骤
+                    if (event.next_steps && Array.isArray(event.next_steps)) {
+                      event.next_steps.forEach((step: any) => {
+                        executionSteps.push({
+                          step_id: step.step_id || `step_${Date.now()}`,
+                          description: step.description || '未知步骤',
+                          command: step.command || '',
+                          type: step.action_type || 'manual',
+                          tips: step.tips || ''
+                        });
+                      });
+                    }
+                    break;
+
+                case 'next_step':
+                    console.log('🎯 收到下一步建议 (实时):', event);
+                    // 根据逐步引导式诊断架构，显示下一步具体操作
+                    const nextStepContent = formatNextStepContent(event);
+                    
+                    // 更新消息内容为下一步建议
+                    assistantContent = nextStepContent;
+                    setStreamingContent(assistantContent);
+                    setMessages(prev => 
+                      prev.map(msg => 
+                        msg.id === currentStreamingMessageId
+                          ? { 
+                              ...msg, 
+                              content: assistantContent,
+                              metadata: { 
+                                next_step: event,
+                                step_count: event.session_context?.step_count || 1
+                              }
+                            }
+                          : msg
+                      )
+                    );
+                    break;
+                    
+                  case 'complete':
+                    console.log('✅ 流式完成 (实时)');
+                    streamCompleted = true;  // 设置完成标志
+                    setMessages(prev => 
+                      prev.map(msg => 
+                        msg.id === currentStreamingMessageId
+                          ? { 
+                              ...msg, 
+                              isStreaming: false,
+                              content: assistantContent || msg.content,
+                              metadata: executionSteps.length > 0 ? { execution_steps: executionSteps } : undefined
+                            }
+                          : msg
+                      )
+                    );
+                    break;
+                    
+                  case 'error':
+                    console.error('❌ 收到错误 (实时):', event.message);
+                    streamCompleted = true;  // 错误时也要结束流
+                    message.error(event.message || '处理出错');
+                    setMessages(prev => 
+                      prev.map(msg => 
+                        msg.id === currentStreamingMessageId
+                          ? { ...msg, content: `❌ 错误: ${event.message || '处理失败'}`, isStreaming: false }
+                          : msg
+                      )
+                    );
+                    break;
+                    
+                  default:
+                    // 处理没有type字段的原始token数据
+                    if (event.content && typeof event.content === 'string') {
+                      console.log('🔤 收到原始token:', event.content);
+                      // 将其视为token流数据处理
+                      assistantContent += event.content;
+                      setStreamingContent(assistantContent);
+                    } else {
+                      console.warn('⚠️ 未知事件类型 (实时):', event.type, event);
+                    }
+                }
+              } catch (e) {
+                console.warn('⚠️ 解析流式数据失败 (实时):', e, '原始数据:', data);
+              }
+            } else if (line.trim()) {
+              console.log('🔍 非数据行 (实时):', line);
+=======
+
+      console.log('🔄 开始读取流式数据...');
+      
+      while (true) {
+        console.log('🔁 等待下一个chunk...');
+        const { done, value } = await reader.read();
+        
+        const currentTime = Date.now();
+        const timeSinceLastChunk = currentTime - lastChunkTime;
+        console.log(`⏱️ 上次chunk距现在: ${timeSinceLastChunk}ms`);
+        lastChunkTime = currentTime;
+        
+        if (done) {
+          console.log('✅ 流式数据读取完成');
+          break;
+        }
+
+        const chunk = new TextDecoder().decode(value);
+        chunkBuffer += chunk;
+        console.log('📦 收到数据块 (字节数:', value.length, '):', chunk.substring(0, 100));
+        
+        // 即时处理可能跨越多个chunk的完整行
+        const lines = chunkBuffer.split('\n');
+        chunkBuffer = lines.pop() || '';
+
+        for (const line of lines) {
+          console.log('📝 处理行 (实时):', line);
+          if (line.startsWith('data: ')) {
+            const data = line.slice(6);
+            if (data === '[DONE]') {
+              console.log('🏁 收到完成信号');
+              break;
+            }
+
+            try {
+              const event = JSON.parse(data);
+              console.log('📋 解析事件 (实时):', event);
+              
+              switch (event.type) {
+                case 'thinking':
+                  console.log('🤔 思考中 (实时):', event.message);
+                  const thinkingText = `🤔 ${event.message || '正在思考...'}`;
+                  
+                  setStreamingContent(thinkingText);
+                  setMessages(prev => 
+                    prev.map(msg => 
+                      msg.id === streamingMessageId
+                        ? { ...msg, content: thinkingText }
+                        : msg
+                    )
+                  );
+                  break;
+                  
+                case 'token':
+                  tokenCount++;
+                  console.log(`🔢 收到第${tokenCount}个token (实时):`, event.token);
+                  
+                  if (isThinking) {
+                    console.log('🔄 切换到token输出阶段 (实时)');
+                    isThinking = false;
+                    assistantContent = '';
+                  }
+                  
+                  assistantContent += event.token || '';
+                  console.log('🔢 累计内容长度 (实时):', assistantContent.length);
+                  
+                  setStreamingContent(assistantContent);
+                  setMessages(prev => {
+                    const updated = prev.map(msg => {
+                      if (msg.id === streamingMessageId) {
+                        console.log('🔢 更新流式消息 (实时):', msg.id, '新内容长度:', assistantContent.length);
+                        return { ...msg, content: assistantContent };
+                      }
+                      return msg;
+                    });
+                    return updated;
+                  });
+                  break;
+                  
+                case 'action_plan':
+                  console.log('📅 收到执行计划 (实时):', event.execution_steps);
+                  if (event.execution_steps) {
+                    executionSteps = event.execution_steps;
+                  }
+                  break;
+                  
+                case 'complete':
+                  console.log('✅ 流式完成 (实时)');
+                  setMessages(prev => 
+                    prev.map(msg => 
+                      msg.id === streamingMessageId
+                        ? { 
+                            ...msg, 
+                            isStreaming: false,
+                            content: assistantContent || msg.content,
+                            metadata: executionSteps.length > 0 ? { execution_steps: executionSteps } : undefined
+                          }
+                        : msg
+                    )
+                  );
+                  break;
+                  
+                case 'error':
+                  console.error('❌ 收到错误 (实时):', event.message);
+                  message.error(event.message || '处理出错');
+                  setMessages(prev => 
+                    prev.map(msg => 
+                      msg.id === streamingMessageId
+                        ? { ...msg, content: `❌ 错误: ${event.message || '处理失败'}`, isStreaming: false }
+                        : msg
+                    )
+                  );
+                  break;
+                  
+                default:
+                  console.warn('⚠️ 未知事件类型 (实时):', event.type, event);
+              }
+            } catch (e) {
+              console.warn('⚠️ 解析流式数据失败 (实时):', e, '原始数据:', data);
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+            }
+          } else if (line.trim()) {
+            console.log('🔍 非数据行 (实时):', line);
+          }
+        } catch (readError) {
+          console.error('❌ 读取流式数据时出错:', readError);
+          streamCompleted = true;
+          break;
+        }
+        
+        // 每次处理完数据后，强制等待一小段时间再继续，确保响应式更新
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      
+<<<<<<< HEAD
+      console.log('🏁 流式处理循环结束，streamCompleted:', streamCompleted);
+      
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+      // 处理缓存中剩余的数据
+      if (chunkBuffer.trim()) {
+        console.log('📋 处理剩余数据:', chunkBuffer);
+      }
+
+      // 确保消息被标记为完成
+      setMessages(prev => 
+        prev.map(msg => 
+<<<<<<< HEAD
+          msg.id === currentStreamingMessageId && msg.isStreaming
+=======
+          msg.id === streamingMessageId && msg.isStreaming
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+            ? { 
+                ...msg, 
+                isStreaming: false,
+                content: assistantContent || msg.content,
+                metadata: executionSteps.length > 0 ? { execution_steps: executionSteps } : undefined
+              }
+            : msg
+        )
+      );
+
+      console.log('💬 最终助手内容:', assistantContent);
+
+    } catch (error: any) {
+      console.error('发送消息失败:', error);
+      message.error(error.message || '发送消息失败');
+    } finally {
+      console.log('🛠️ 强制重置所有状态');
+      if (noDataTimeout) clearTimeout(noDataTimeout);  // 清理超时器
+      
+      // 立即重置状态
+      setStreaming(false);
+<<<<<<< HEAD
+      setLoading(false);  // 确保加载状态也被重置
+      setStreamingContent(''); // 清空流式内容
+      setStreamingMessageId(''); // 清空流式消息ID
+      
+      // 多次重置以确保状态更新生效
+      setTimeout(() => {
+        console.log('🔄 延迟重置状态确认 - 第1次');
+        setStreaming(false);
+        setLoading(false);
+      }, 50);
+      
+      setTimeout(() => {
+        console.log('🔄 延迟重置状态确认 - 第2次');
+        setStreaming(false);
+        setLoading(false);
+        setStreamingContent('');
+        setStreamingMessageId('');
+      }, 200);
+      
+      setTimeout(() => {
+        console.log('🔄 延迟重置状态确认 - 最终');
+        setStreaming(false);
+        setLoading(false);
+        // 强制重新渲染
+        setForceUpdate(prev => prev + 1);
+      }, 500);
+=======
+      setStreamingContent(''); // 清空流式内容
+      setStreamingMessageId(''); // 清空流式消息ID
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+    }
+  };
+
+  const handleForceReset = () => {
+    console.log('🔄 用户手动重置状态');
+    setStreaming(false);
+    setLoading(false);
+    setStreamingContent('');
+    setStreamingMessageId('');
+    setInputDisabled(false);
+    
+    // 立即聚焦输入框
+    setTimeout(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+      }
+    }, 100);
+    
+    message.success('界面状态已重置，可以继续输入');
+  };
+
+  const handleKeyPress = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSendMessage();
+    }
+  };
+
+  const renderMessage = (msg: Message) => {
+    const isUser = msg.type === 'user';
+    
+    // 如果是流式消息，使用实时的流式内容
+    const content = (msg.isStreaming && msg.id === streamingMessageId) 
+      ? streamingContent 
+      : msg.content;
+    
+    // 调试信息
+    if (msg.isStreaming && msg.id === streamingMessageId) {
+      console.log('🎨 渲染流式消息:', {
+        messageId: msg.id,
+        streamingMessageId,
+        content,
+        streamingContent,
+        isStreaming: msg.isStreaming
+      });
+    }
+    
+    return (
+      <div key={msg.id} className={`message-item ${isUser ? 'user-message' : 'assistant-message'}`}>
+        <Card
+          size="small"
+          style={{
+            maxWidth: '80%',
+            marginLeft: isUser ? 'auto' : 0,
+            marginRight: isUser ? 0 : 'auto',
+          }}
+          bodyStyle={{ padding: '8px 12px' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+            {isUser ? (
+              <UserOutlined style={{ color: '#1890ff', marginTop: 2 }} />
+            ) : (
+              <RobotOutlined style={{ color: '#52c41a', marginTop: 2 }} />
+            )}
+            <div style={{ flex: 1 }}>
+              <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
+                {content}
+                {/* 为流式消息添加打字机动画 */}
+                {msg.isStreaming && (
+                  <span style={{ 
+                    marginLeft: 2, 
+                    animation: 'blink 1s infinite',
+                    fontWeight: 'bold',
+                    color: '#52c41a'
+                  }}>|</span>
+                )}
+              </div>
+              
+              {/* 显示执行步骤 */}
+              {msg.metadata?.execution_steps && msg.metadata.execution_steps.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <Alert
+                    message="建议执行步骤"
+                    type="info"
+                    showIcon
+                    icon={<ThunderboltOutlined />}
+                    style={{ marginBottom: 8 }}
+                  />
+                  {msg.metadata.execution_steps.map((step: any, index: number) => (
+                    <div key={index} className="execution-step">
+                      <div className="step-header">
+                        步骤 {index + 1}: {step.description}
+                      </div>
+                      {step.command && (
+                        <div className="step-command">
+                          {step.command}
+                        </div>
+                      )}
+                      <Tag color="orange">
+                        {step.type || 'command'}
+                      </Tag>
+                    </div>
+                  ))}
+                </div>
+              )}
+              
+              <div style={{ fontSize: 11, color: '#999', marginTop: 4 }}>
+                {new Date(msg.timestamp).toLocaleTimeString()}
+              </div>
+            </div>
+          </div>
+        </Card>
+      </div>
+    );
+  };
+
+  if (!session) {
+    return (
+      <div style={{ 
+        height: '100%', 
+        display: 'flex', 
+        alignItems: 'center', 
+        justifyContent: 'center' 
+      }}>
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="请选择或创建一个诊断会话开始对话"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="chat-container">
+      <div style={{
+        padding: '16px 24px',
+        borderBottom: '1px solid #f0f0f0',
+        background: '#fafafa'
+      }}>
+        <h3 style={{ margin: 0, color: '#262626' }}>
+          诊断会话: {session.problem_description ? session.problem_description.substring(0, 50) : '新建会话'}
+          {session.problem_description && session.problem_description.length > 50 ? '...' : ''}
+        </h3>
+        <div style={{ fontSize: 12, color: '#8c8c8c', marginTop: 4 }}>
+          创建时间: {session.created_at ? new Date(session.created_at).toLocaleString() : '未知'}
+<<<<<<< HEAD
+          {(streaming || loading) && (
+            <span style={{ marginLeft: 8, color: '#1890ff' }}>
+              {streaming ? '💬 正在对话...' : '🔄 加载中...'}
+            </span>
+          )}
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+        </div>
+      </div>
+
+      <div className="message-list">
+        {loading ? (
+          <div style={{ textAlign: 'center', padding: 40 }}>
+            <Spin size="large" />
+          </div>
+        ) : (
+          <>
+            {messages.map(renderMessage)}
+            
+
+            
+            <div ref={messagesEndRef} />
+          </>
+        )}
+      </div>
+
+      <div style={{
+        padding: '16px 24px',
+        borderTop: '1px solid #f0f0f0',
+        background: '#fff'
+      }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+          <TextArea
+            ref={inputRef}
+            value={inputValue}
+            onChange={(e) => setInputValue(e.target.value)}
+            onKeyPress={handleKeyPress}
+            placeholder="描述您遇到的问题或输入命令执行结果..."
+            autoSize={{ minRows: 1, maxRows: 4 }}
+            disabled={inputDisabled}
+            style={{ 
+              flex: 1,
+              backgroundColor: inputDisabled ? '#f5f5f5' : 'white',
+              cursor: inputDisabled ? 'not-allowed' : 'text'
+            }}
+          />
+          <Button
+            type="default"
+            icon={<ThunderboltOutlined />}
+            onClick={handleTestOllamaStream}
+            loading={streaming}
+            disabled={streaming}
+            size="small"
+            style={{ height: 32 }}
+          >
+            测试Ollama
+          </Button>
+          <Button
+<<<<<<< HEAD
+            type="default"
+            danger
+            onClick={handleForceReset}
+            disabled={!streaming && !loading && !inputDisabled}
+            size="small"
+            style={{ height: 32 }}
+            title="如果界面卡住，点击重置"
+          >
+            {(streaming || loading || inputDisabled) ? '重置' : '正常'}
+          </Button>
+          <Button
+=======
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+            type="primary"
+            icon={<SendOutlined />}
+            onClick={handleSendMessage}
+            loading={streaming || loading}
+            disabled={!inputValue.trim() || inputDisabled}
+          >
+            {streaming ? '发送中...' : '发送'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default ChatInterface;

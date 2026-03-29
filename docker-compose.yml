@@ -1,0 +1,481 @@
+version: '3.8'
+
+services:
+  # PostgreSQL 主数据库
+  postgres:
+    image: postgres:14
+    container_name: ai_operation_postgres
+    environment:
+      POSTGRES_DB: ai_operation
+      POSTGRES_USER: ai_user
+      POSTGRES_PASSWORD: ai_password_2024
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # Redis 缓存和会话存储
+  redis:
+    image: redis:7-alpine
+    container_name: ai_operation_redis
+    command: redis-server --requirepass redis_password_2024
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+<<<<<<< HEAD
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # Qdrant 向量数据库
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: ai_operation_qdrant
+    volumes:
+      - qdrant_data:/qdrant/storage
+    ports:
+      - "6333:6333"
+    environment:
+      QDRANT__SERVICE__HTTP_PORT: 6333
+      QDRANT__LOG_LEVEL: INFO
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # AI Operation 后端服务
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ai_operation_backend
+    environment:
+      # 数据库配置
+      DATABASE_URL: postgresql://ai_user:ai_password_2024@postgres:5432/ai_operation
+      REDIS_URL: redis://:redis_password_2024@redis:6379
+      QDRANT_URL: http://qdrant:6333
+      
+      # 服务配置
+      API_HOST: 0.0.0.0
+      API_PORT: 8000
+      LOG_LEVEL: INFO
+      
+      # 安全配置
+      SECRET_KEY: your-secret-key-change-in-production
+      JWT_SECRET_KEY: your-jwt-secret-key-change-in-production
+      JWT_ALGORITHM: HS256
+      JWT_EXPIRE_MINUTES: 60
+      
+      # 智能体配置
+      AGENT_POOL_SIZE: 10
+      MAX_CONCURRENT_SESSIONS: 100
+      SESSION_TIMEOUT_HOURS: 24
+      
+      # 知识库配置
+      KNOWLEDGE_EMBEDDING_MODEL: sentence-transformers/all-MiniLM-L6-v2
+      KNOWLEDGE_SEARCH_LIMIT: 50
+      KNOWLEDGE_SIMILARITY_THRESHOLD: 0.7
+      
+      # 执行引擎配置
+      HTTP_REQUEST_TIMEOUT: 30
+      MAX_RETRY_ATTEMPTS: 3
+      COMMAND_EXECUTION_TIMEOUT: 60
+      
+      # 监控配置
+      ENABLE_METRICS: true
+      METRICS_PORT: 9090
+      
+    volumes:
+      - ./backend/logs:/app/logs
+      - ./backend/uploads:/app/uploads
+      - ./knowledge_base:/app/knowledge_base
+    ports:
+      - "8000:8000"
+      - "9090:9090"  # 监控指标端口
+    depends_on:
+      - postgres
+      - redis
+      - qdrant
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # 前端服务
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: ai_operation_frontend
+    environment:
+      REACT_APP_API_URL: http://localhost:8000
+      REACT_APP_WS_URL: ws://localhost:8000/ws
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    networks:
+      - ai_operation_network
+=======
+    restart: unless-stopped
+  
+  # Zookeeper (Kafka 依赖)
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    environment:
+      - ZOOKEEPER_CLIENT_PORT=2181
+      - ZOOKEEPER_TICK_TIME=2000
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+    restart: unless-stopped
+  
+  # Kafka 消息队列
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    depends_on:
+      - zookeeper
+    environment:
+      - KAFKA_BROKER_ID=1
+      - KAFKA_ZOOKEEPER_CONNECT=zookeeper:2181
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9093
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      - KAFKA_INTER_BROKER_LISTENER_NAME=PLAINTEXT
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_AUTO_CREATE_TOPICS_ENABLE=true
+    ports:
+      - "9093:9093"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    restart: unless-stopped
+  
+  # Ollama 大模型服务
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_HOST=0.0.0.0
+    restart: unless-stopped
+    # 初始化脚本：下载必要的模型
+    entrypoint: >
+      sh -c "
+        ollama serve &
+        echo 'Waiting for Ollama to start...'
+        sleep 10
+        echo 'Downloading Qwen2-7B model...'
+        ollama pull qwen2:7b
+        echo 'Downloading Llama3-8B model...'
+        ollama pull llama3:8b
+        echo 'Downloading ChatGLM3-6B model...'
+        ollama pull chatglm3:6b
+        echo 'All models downloaded successfully!'
+        wait
+      "
+  
+  # Chroma 向量数据库
+  chroma:
+    image: chromadb/chroma:latest
+    ports:
+      - "8001:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    environment:
+      - CHROMA_HOST=0.0.0.0
+      - CHROMA_PORT=8000
+      - ALLOW_RESET=TRUE
+    restart: unless-stopped
+  
+  # Elasticsearch 搜索引擎
+  elasticsearch:
+    image: elasticsearch:7.17.22
+    environment:
+      - discovery.type=single-node
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+      - cluster.name=diagnosis-cluster
+      - node.name=diagnosis-node
+      - bootstrap.memory_lock=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    restart: unless-stopped
+  
+  # Kibana 可视化界面
+  kibana:
+    image: kibana:7.17.22
+    depends_on:
+      - elasticsearch
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - SERVER_NAME=kibana
+      - SERVER_HOST=0.0.0.0
+    ports:
+      - "5601:5601"
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+    restart: unless-stopped
+
+  # Nginx 反向代理
+  nginx:
+    image: nginx:alpine
+    container_name: ai_operation_nginx
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./nginx/conf.d:/etc/nginx/conf.d
+      - ./nginx/ssl:/etc/nginx/ssl
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - backend
+      - frontend
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # Prometheus 监控系统
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: ai_operation_prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    ports:
+      - "9091:9090"
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # Grafana 监控仪表盘
+  grafana:
+    image: grafana/grafana:latest
+    container_name: ai_operation_grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: grafana_admin_2024
+      GF_USERS_ALLOW_SIGN_UP: false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # Elasticsearch 日志存储
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: ai_operation_elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # Logstash 日志处理
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.11.0
+    container_name: ai_operation_logstash
+    volumes:
+      - ./logging/logstash/pipeline:/usr/share/logstash/pipeline
+      - ./logging/logstash/config:/usr/share/logstash/config
+      - ./backend/logs:/var/log/app
+    ports:
+      - "5044:5044"
+      - "9600:9600"
+    environment:
+      LS_JAVA_OPTS: "-Xmx256m -Xms256m"
+    depends_on:
+      - elasticsearch
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # Kibana 日志可视化
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.11.0
+    container_name: ai_operation_kibana
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    depends_on:
+      - elasticsearch
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # 模拟网管系统服务
+  mock_network_service:
+    build:
+      context: ./mock_services
+      dockerfile: Dockerfile.network
+    container_name: ai_operation_mock_network
+    environment:
+      SERVICE_PORT: 8080
+      LOG_LEVEL: INFO
+    ports:
+      - "8080:8080"
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # 模拟服务器监控服务
+  mock_server_service:
+    build:
+      context: ./mock_services
+      dockerfile: Dockerfile.server
+    container_name: ai_operation_mock_server
+    environment:
+      SERVICE_PORT: 8081
+      LOG_LEVEL: INFO
+    ports:
+      - "8081:8081"
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # 模拟安全监控服务
+  mock_security_service:
+    build:
+      context: ./mock_services
+      dockerfile: Dockerfile.security
+    container_name: ai_operation_mock_security
+    environment:
+      SERVICE_PORT: 8082
+      LOG_LEVEL: INFO
+    ports:
+      - "8082:8082"
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # Celery 任务队列 (异步任务处理)
+  celery:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.celery
+    container_name: ai_operation_celery
+    command: celery -A backend.app.celery_app worker --loglevel=info
+    environment:
+      DATABASE_URL: postgresql://ai_user:ai_password_2024@postgres:5432/ai_operation
+      REDIS_URL: redis://:redis_password_2024@redis:6379
+      CELERY_BROKER_URL: redis://:redis_password_2024@redis:6379
+      CELERY_RESULT_BACKEND: redis://:redis_password_2024@redis:6379
+    volumes:
+      - ./backend/logs:/app/logs
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # Celery Beat 定时任务调度器
+  celery-beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.celery
+    container_name: ai_operation_celery_beat
+    command: celery -A backend.app.celery_app beat --loglevel=info
+    environment:
+      DATABASE_URL: postgresql://ai_user:ai_password_2024@postgres:5432/ai_operation
+      REDIS_URL: redis://:redis_password_2024@redis:6379
+      CELERY_BROKER_URL: redis://:redis_password_2024@redis:6379
+      CELERY_RESULT_BACKEND: redis://:redis_password_2024@redis:6379
+    volumes:
+      - ./backend/logs:/app/logs
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+  # Flower Celery 监控
+  flower:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.celery
+    container_name: ai_operation_flower
+    command: celery -A backend.app.celery_app flower
+    environment:
+      CELERY_BROKER_URL: redis://:redis_password_2024@redis:6379
+      CELERY_RESULT_BACKEND: redis://:redis_password_2024@redis:6379
+      FLOWER_PORT: 5555
+    ports:
+      - "5555:5555"
+    depends_on:
+      - redis
+      - celery
+    networks:
+      - ai_operation_network
+    restart: unless-stopped
+
+# 数据卷定义
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+<<<<<<< HEAD
+    driver: local
+  qdrant_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+  elasticsearch_data:
+    driver: local
+=======
+  zookeeper_data:
+  kafka_data:
+  ollama_data:
+  chroma_data:
+  elasticsearch_data:
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8
+
+# 网络定义
+networks:
+<<<<<<< HEAD
+  ai_operation_network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+=======
+  default:
+    name: diagnosis-network
+>>>>>>> f940991654d19faf55063af75fb704a4278907c8

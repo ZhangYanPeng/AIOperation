@@ -1,0 +1,389 @@
+{
+  "dashboard": {
+    "id": null,
+    "title": "智能运维系统 - 综合监控仪表盘",
+    "tags": ["ai-operation", "monitoring"],
+    "style": "dark",
+    "timezone": "browser",
+    "refresh": "30s",
+    "schemaVersion": 30,
+    "version": 1,
+    "time": {
+      "from": "now-1h",
+      "to": "now"
+    },
+    "panels": [
+      {
+        "id": 1,
+        "title": "系统概览",
+        "type": "stat",
+        "targets": [
+          {
+            "expr": "up",
+            "legendFormat": "服务状态",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "steps": [
+                {"color": "red", "value": 0},
+                {"color": "green", "value": 1}
+              ]
+            },
+            "mappings": [
+              {"type": "value", "value": "0", "text": "离线"},
+              {"type": "value", "value": "1", "text": "在线"}
+            ]
+          }
+        },
+        "gridPos": {"h": 8, "w": 6, "x": 0, "y": 0}
+      },
+      {
+        "id": 2,
+        "title": "活跃会话数",
+        "type": "stat",
+        "targets": [
+          {
+            "expr": "active_sessions_count",
+            "legendFormat": "当前活跃会话",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "steps": [
+                {"color": "green", "value": 0},
+                {"color": "yellow", "value": 50},
+                {"color": "red", "value": 80}
+              ]
+            },
+            "unit": "short"
+          }
+        },
+        "gridPos": {"h": 8, "w": 6, "x": 6, "y": 0}
+      },
+      {
+        "id": 3,
+        "title": "API 请求速率",
+        "type": "stat",
+        "targets": [
+          {
+            "expr": "rate(http_requests_total[5m]) * 60",
+            "legendFormat": "请求/分钟",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "palette-classic"
+            },
+            "unit": "reqps"
+          }
+        },
+        "gridPos": {"h": 8, "w": 6, "x": 12, "y": 0}
+      },
+      {
+        "id": 4,
+        "title": "系统资源使用率",
+        "type": "gauge",
+        "targets": [
+          {
+            "expr": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])) * 100)",
+            "legendFormat": "CPU",
+            "refId": "A"
+          },
+          {
+            "expr": "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100",
+            "legendFormat": "内存",
+            "refId": "B"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "steps": [
+                {"color": "green", "value": 0},
+                {"color": "yellow", "value": 70},
+                {"color": "red", "value": 90}
+              ]
+            },
+            "unit": "percent",
+            "min": 0,
+            "max": 100
+          }
+        },
+        "gridPos": {"h": 8, "w": 6, "x": 18, "y": 0}
+      },
+      {
+        "id": 5,
+        "title": "HTTP 请求趋势",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(http_requests_total[5m])",
+            "legendFormat": "{{method}} {{status}}",
+            "refId": "A"
+          }
+        ],
+        "xAxis": {
+          "show": true
+        },
+        "yAxes": [
+          {
+            "label": "请求/秒",
+            "show": true
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}
+      },
+      {
+        "id": 6,
+        "title": "响应时间分布",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.50, rate(http_request_duration_seconds_bucket[5m]))",
+            "legendFormat": "50%",
+            "refId": "A"
+          },
+          {
+            "expr": "histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))",
+            "legendFormat": "95%",
+            "refId": "B"
+          },
+          {
+            "expr": "histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m]))",
+            "legendFormat": "99%",
+            "refId": "C"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "响应时间 (秒)",
+            "show": true
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}
+      },
+      {
+        "id": 7,
+        "title": "智能体性能指标",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(agent_operations_total[5m])",
+            "legendFormat": "{{agent_type}} - {{status}}",
+            "refId": "A"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "操作/秒",
+            "show": true
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16}
+      },
+      {
+        "id": 8,
+        "title": "知识库查询性能",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(knowledge_search_total[5m])",
+            "legendFormat": "查询速率",
+            "refId": "A"
+          },
+          {
+            "expr": "histogram_quantile(0.95, rate(knowledge_search_duration_seconds_bucket[5m]))",
+            "legendFormat": "95% 响应时间",
+            "refId": "B"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "查询/秒",
+            "show": true
+          },
+          {
+            "label": "响应时间 (秒)",
+            "show": true,
+            "opposite": true
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16}
+      },
+      {
+        "id": 9,
+        "title": "数据库性能",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(pg_stat_database_xact_commit[5m]) + rate(pg_stat_database_xact_rollback[5m])",
+            "legendFormat": "事务/秒",
+            "refId": "A"
+          },
+          {
+            "expr": "pg_stat_database_numbackends",
+            "legendFormat": "活跃连接数",
+            "refId": "B"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "事务/秒",
+            "show": true
+          },
+          {
+            "label": "连接数",
+            "show": true,
+            "opposite": true
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24}
+      },
+      {
+        "id": 10,
+        "title": "错误率监控",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "(rate(http_requests_total{status=~\"4..\"}[5m]) / rate(http_requests_total[5m])) * 100",
+            "legendFormat": "4xx 错误率",
+            "refId": "A"
+          },
+          {
+            "expr": "(rate(http_requests_total{status=~\"5..\"}[5m]) / rate(http_requests_total[5m])) * 100",
+            "legendFormat": "5xx 错误率",
+            "refId": "B"
+          },
+          {
+            "expr": "(rate(agent_operations_total{status=\"error\"}[5m]) / rate(agent_operations_total[5m])) * 100",
+            "legendFormat": "智能体错误率",
+            "refId": "C"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "错误率 (%)",
+            "show": true,
+            "max": 100
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24}
+      },
+      {
+        "id": 11,
+        "title": "业务指标概览",
+        "type": "table",
+        "targets": [
+          {
+            "expr": "increase(diagnosis_operations_total[1h])",
+            "legendFormat": "诊断操作数",
+            "refId": "A",
+            "format": "table"
+          },
+          {
+            "expr": "increase(knowledge_search_total[1h])",
+            "legendFormat": "知识查询数",
+            "refId": "B",
+            "format": "table"
+          },
+          {
+            "expr": "increase(http_execution_total[1h])",
+            "legendFormat": "HTTP执行数",
+            "refId": "C",
+            "format": "table"
+          },
+          {
+            "expr": "avg_over_time(user_satisfaction_score[1h])",
+            "legendFormat": "用户满意度",
+            "refId": "D",
+            "format": "table"
+          }
+        ],
+        "transformations": [
+          {
+            "id": "organize",
+            "options": {
+              "excludeByName": {},
+              "indexByName": {},
+              "renameByName": {
+                "Value": "数值",
+                "Metric": "指标"
+              }
+            }
+          }
+        ],
+        "gridPos": {"h": 8, "w": 24, "x": 0, "y": 32}
+      },
+      {
+        "id": 12,
+        "title": "Celery 任务队列状态",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "celery_queue_length",
+            "legendFormat": "队列长度 - {{queue}}",
+            "refId": "A"
+          },
+          {
+            "expr": "rate(celery_task_total[5m])",
+            "legendFormat": "任务速率 - {{state}}",
+            "refId": "B"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "任务数",
+            "show": true
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 40}
+      },
+      {
+        "id": 13,
+        "title": "缓存性能",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(redis_commands_total[5m])",
+            "legendFormat": "Redis 命令/秒",
+            "refId": "A"
+          },
+          {
+            "expr": "redis_memory_used_bytes / redis_memory_max_bytes * 100",
+            "legendFormat": "Redis 内存使用率",
+            "refId": "B"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "命令/秒",
+            "show": true
+          },
+          {
+            "label": "使用率 (%)",
+            "show": true,
+            "opposite": true
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 40}
+      }
+    ]
+  },
+  "overwrite": true
+}
