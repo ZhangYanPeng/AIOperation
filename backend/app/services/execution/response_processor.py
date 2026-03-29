@@ -286,9 +286,10 @@ class NetworkResponseProcessor:
         loss_str = str(test_data.get('packet_loss', '100%'))
         loss_percent = float(loss_str.replace('%', '')) if loss_str.replace('%', '').replace('.', '').isdigit() else 100
         
+        # 移除硬编码的阈值判断，这些判断应该由知识库驱动的解析器处理
         extracted.status_indicators = {
-            "connectivity_status": "good" if loss_percent < 10 else "poor" if loss_percent < 50 else "failed",
-            "response_time_status": "good" if test_data.get('avg_rtt', 1000) < 100 else "slow",
+            "packet_loss_percent": loss_percent,
+            "avg_response_time": test_data.get('avg_rtt', 1000),
             "test_status": test_data.get('status', 'unknown')
         }
         
@@ -327,10 +328,12 @@ class NetworkResponseProcessor:
                 "port_health_ratio": up_ports / total_ports if total_ports > 0 else 0
             }
             
-            # 状态指标
+            # 状态指标 - 移除硬编码的业务判断逻辑
             extracted.status_indicators = {
-                "overall_status": "healthy" if down_ports == 0 else "degraded" if down_ports < total_ports * 0.2 else "critical",
-                "ports_status": "all_up" if down_ports == 0 else "some_down" if up_ports > 0 else "all_down"
+                "total_ports": total_ports,
+                "up_ports": up_ports,
+                "down_ports": down_ports,
+                "port_up_ratio": up_ports / total_ports if total_ports > 0 else 0
             }
             
             # 详细端口信息
@@ -368,11 +371,12 @@ class NetworkResponseProcessor:
         cpu_usage = device_data.get('cpu_usage', 0)
         memory_usage = device_data.get('memory_usage', 0)
         
+        # 移除硬编码的阈值判断，将原始数值提供给知识库驱动的解析器
         extracted.status_indicators = {
             "device_status": device_data.get('status', 'unknown'),
-            "health_level": "excellent" if health_score > 90 else "good" if health_score > 70 else "poor",
-            "cpu_level": "normal" if cpu_usage < 80 else "high" if cpu_usage < 95 else "critical",
-            "memory_level": "normal" if memory_usage < 80 else "high" if memory_usage < 95 else "critical"
+            "health_score": health_score,
+            "cpu_usage_percent": cpu_usage,
+            "memory_usage_percent": memory_usage
         }
         
         # 系统信息
@@ -399,11 +403,10 @@ class NetworkResponseProcessor:
             "subnet_utilization": ip_data.get('usage', {}).get('utilization', 0) if 'usage' in ip_data else 0
         }
         
-        # 状态指标
-        status = ip_data.get('status', 'unknown')
+        # 移除硬编码的状态判断，提供原始数据
         extracted.status_indicators = {
             "ip_status": status,
-            "availability": "available" if status == "available" else "assigned" if status == "assigned" else "reserved",
+            "assignment_raw_status": status,
             "assignment_type": ip_data.get('assignment_type', 'unknown')
         }
         
@@ -432,10 +435,11 @@ class NetworkResponseProcessor:
             "success_rate": 1.0 if results else 0.0
         }
         
-        # 状态指标
+        # 移除硬编码的状态判断
         extracted.status_indicators = {
-            "query_status": "success" if results else "failed",
-            "response_time_status": "fast" if snmp_data.get('response_time', 0) < 1000 else "slow"
+            "query_success": bool(results),
+            "response_time_ms": snmp_data.get('response_time', 0),
+            "results_count": len(results)
         }
         
         # SNMP结果
@@ -586,65 +590,33 @@ class ResponseProcessor:
             return {"raw_text": http_response.text}
     
     def _determine_business_success(self, response_data: Dict[str, Any], extracted_data: ExtractedData) -> bool:
-        """判断业务成功状态"""
-        # 检查响应码
+        """
+        简化的业务成功判断 - 移除所有硬编码逻辑
+        将复杂判断交给知识库驱动的解析器处理
+        """
+        # 只检查基本的HTTP状态码
         code = response_data.get('code', 200)
-        if code != 200:
+        if code >= 400:
             return False
         
-        # 检查业务状态
+        # 检查显式的错误状态
         status = response_data.get('status', 'success')
         if status in ['failed', 'error']:
             return False
         
-        # 检查提取的状态指标
-        status_indicators = extracted_data.status_indicators
-        
-        # 特殊的业务逻辑判断
-        if 'connectivity_status' in status_indicators:
-            return status_indicators['connectivity_status'] != 'failed'
-        
-        if 'overall_status' in status_indicators:
-            return status_indicators['overall_status'] != 'critical'
-        
-        if 'device_status' in status_indicators:
-            return status_indicators['device_status'] in ['online', 'healthy']
-        
-        # 默认认为成功
+        # 其他所有业务逻辑判断都移除，交给知识库驱动的系统处理
         return True
     
     def _generate_message(self, status: ResponseStatus, success: bool, extracted_data: ExtractedData) -> str:
-        """生成处理消息"""
+        """
+        简化的消息生成 - 移除硬编码的业务逻辑
+        复杂的业务消息由知识库驱动的系统生成
+        """
         if not success:
             return "操作执行失败"
         
-        # 根据提取的数据生成具体消息
-        primary_metrics = extracted_data.primary_metrics
-        
-        if 'packets_sent' in primary_metrics:
-            loss = primary_metrics.get('packet_loss', '0%')
-            return f"连通性测试完成，丢包率: {loss}"
-        
-        elif 'total_ports' in primary_metrics:
-            total = primary_metrics.get('total_ports', 0)
-            up = primary_metrics.get('up_ports', 0)
-            return f"端口状态查询完成，{up}/{total} 个端口正常"
-        
-        elif 'health_score' in primary_metrics:
-            score = primary_metrics.get('health_score', 0)
-            return f"设备状态查询完成，健康度: {score}"
-        
-        elif 'ip_address' in primary_metrics:
-            ip = primary_metrics.get('ip_address', '')
-            status = primary_metrics.get('assignment_status', '')
-            return f"IP地址操作完成，{ip} 状态: {status}"
-        
-        elif 'total_results' in primary_metrics:
-            count = primary_metrics.get('total_results', 0)
-            return f"SNMP查询完成，获取 {count} 条结果"
-        
-        else:
-            return "操作执行成功"
+        # 只返回基本的成功消息，具体内容由知识库驱动的解析器生成
+        return "操作执行成功"
     
     def _collect_warnings(
         self, 

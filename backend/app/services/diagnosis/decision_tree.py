@@ -18,10 +18,16 @@ logger = logging.getLogger(__name__)
 
 class DynamicDecisionTree:
     """
-    动态决策树引擎
+    动态决策树引擎 - 增强版
     
-    完全基于知识库的诊断流程决策系统,通过Ollama理解自然语言规则,
+    完全基于知识库的诊断流程决策系统，通过Ollama理解自然语言规则，
     动态决定下一步操作、参数传递和分支跳转。
+    
+    新增特性:
+    - 多层决策逻辑支持
+    - 条件组合评估
+    - 动态分支跳转
+    - 决策理由可解释性
     """
     
     def __init__(
@@ -42,6 +48,17 @@ class DynamicDecisionTree:
         self.ollama_client = ollama_client
         self.context_manager = context_manager
         
+        # 决策规则缓存
+        self._flow_knowledge_cache = {}
+        self._decision_rules_cache = {}
+        
+        # 决策统计
+        self._decision_stats = {
+            "total_decisions": 0,
+            "successful_decisions": 0,
+            "cache_hits": 0
+        }
+        
     async def decide_next_step(
         self,
         current_step: str,
@@ -50,13 +67,14 @@ class DynamicDecisionTree:
         diagnosis_type: str = "website_access"
     ) -> Dict[str, Any]:
         """
-        决定下一步操作
+        决定下一步操作 - 增强版
         
-        完全基于知识库的诊断流程,通过以下步骤:
+        实现多层决策逻辑:
         1. 从知识库检索诊断流程规则
         2. 提取当前步骤的决策分支信息
         3. 使用Ollama基于step_result和context评估条件
-        4. 返回下一步操作、参数和诊断路径
+        4. 支持复杂条件组合和动态分支跳转
+        5. 返回下一步操作、参数和诊断路径
         
         Args:
             current_step: 当前执行的步骤名称(如"第一步: 域名解析验证")
@@ -71,51 +89,75 @@ class DynamicDecisionTree:
                 "reason": "DNS解析成功,获得IP地址8.8.8.8",
                 "branch": "分支A",
                 "is_final": False,
-                "diagnosis_path": ["第一步", "第二步"]
+                "diagnosis_path": ["第一步", "第二步"],
+                "confidence": 0.95,
+                "alternative_paths": [...]
             }
         """
+        decision_start_time = datetime.now()
+        self._decision_stats["total_decisions"] += 1
+        
         try:
-            logger.info(f"决策下一步: current_step={current_step}, diagnosis_type={diagnosis_type}")
+            logger.info(f"开始决策: current_step={current_step}, diagnosis_type={diagnosis_type}")
             
-            # 1. 从知识库检索诊断流程规则
-            flow_knowledge = await self._retrieve_flow_knowledge(
+            # 1. 从知识库检索诊断流程规则(支持缓存)
+            flow_knowledge = await self._retrieve_enhanced_flow_knowledge(
                 diagnosis_type=diagnosis_type,
-                current_step=current_step
+                current_step=current_step,
+                context=context
             )
             
             if not flow_knowledge:
                 logger.error(f"未找到诊断流程知识: {diagnosis_type}")
                 return self._build_error_decision("未找到诊断流程规则")
             
-            # 2. 从知识库检索当前步骤的决策分支规则
-            decision_rules = await self._extract_decision_rules(
+            # 2. 提取当前步骤的决策分支规则
+            decision_rules = await self._extract_enhanced_decision_rules(
                 flow_knowledge=flow_knowledge,
-                current_step=current_step
+                current_step=current_step,
+                context=context
             )
             
-            # 3. 使用Ollama评估决策条件
-            decision = await self._evaluate_decision_with_ollama(
+            # 3. 使用Ollama进行多层决策评估
+            decision = await self._multi_layer_decision_evaluation(
                 current_step=current_step,
                 step_result=step_result,
                 context=context,
-                decision_rules=decision_rules
+                decision_rules=decision_rules,
+                diagnosis_type=diagnosis_type
             )
             
-            # 4. 映射参数(如果需要)
-            if decision.get("next_step") and decision.get("next_step") != "诊断结束":
+            # 4. 参数映射和验证
+            if decision.get("next_step") and decision.get("next_step") not in ["诊断结束", "error_analysis"]:
                 parameters = await self.context_manager.map_parameters(
                     source_step=current_step,
                     source_result=step_result,
                     target_step=decision["next_step"]
                 )
                 decision["parameters"] = parameters
+                
+                # 参数验证
+                validation_result = await self._validate_parameters(parameters, decision["next_step"])
+                if not validation_result["valid"]:
+                    logger.warning(f"参数验证失败: {validation_result['reason']}")
+                    decision["parameter_warnings"] = validation_result["warnings"]
             
-            # 5. 更新诊断路径
+            # 5. 更新诊断路径和统计
             diagnosis_path = context.get("diagnosis_path", [])
-            diagnosis_path.append(current_step)
+            if current_step not in diagnosis_path:
+                diagnosis_path.append(current_step)
             decision["diagnosis_path"] = diagnosis_path
             
-            logger.info(f"决策结果: next_step={decision.get('next_step')}, branch={decision.get('branch')}")
+            # 6. 计算决策统计
+            decision_duration = (datetime.now() - decision_start_time).total_seconds()
+            decision["decision_time_ms"] = decision_duration * 1000
+            decision["decision_id"] = f"decision_{int(decision_start_time.timestamp())}"
+            
+            self._decision_stats["successful_decisions"] += 1
+            
+            logger.info(f"决策完成: next_step={decision.get('next_step')}, "
+                       f"branch={decision.get('branch')}, confidence={decision.get('confidence', 0)}")
+            
             return decision
             
         except Exception as e:
@@ -331,16 +373,17 @@ class DynamicDecisionTree:
     
     def _build_error_decision(self, error_message: str) -> Dict[str, Any]:
         """
-        构造错误决策响应
+        构造错误决策响应 - 移除硬编码的终止逻辑
         """
         return {
-            "next_step": "诊断结束",
-            "branch": "错误",
-            "reason": f"决策失败: {error_message}",
-            "is_final": True,
+            "next_step": "error_analysis",  # 不直接终止，而是进入错误分析
+            "branch": "error_branch",
+            "reason": f"决策引擎异常: {error_message}",
+            "is_final": False,  # 允许继续处理
             "error": error_message,
-            "parameters": {},
-            "diagnosis_path": []
+            "parameters": {"error_context": error_message},
+            "diagnosis_path": [],
+            "decision_method": "error_fallback"
         }
     
     async def get_initial_step(

@@ -56,6 +56,12 @@ DOCUMENTS = [
         "title": "网络诊断错误处理策略",
         "category": "error_handling",
         "tags": ["network", "error", "handling", "错误处理"]
+    },
+    {
+        "file": KNOWLEDGE_BASE_DIR / "troubleshooting/web_site_diagnosis_example.md",
+        "title": "Web网站故障排查知识库",
+        "category": "troubleshooting",
+        "tags": ["website", "troubleshooting", "diagnosis", "web", "故障排查"]
     }
 ]
 
