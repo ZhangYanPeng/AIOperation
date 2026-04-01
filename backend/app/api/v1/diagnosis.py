@@ -3,11 +3,7 @@
 """
 import time
 import sys
-<<<<<<< HEAD
 from typing import Optional, AsyncGenerator, Dict, Any
-=======
-from typing import Optional, AsyncGenerator
->>>>>>> f940991654d19faf55063af75fb704a4278907c8
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -448,7 +444,6 @@ async def stream_diagnosis_chat(
                     sys.stdout.flush()
                     sys.stderr.flush()
                     
-<<<<<<< HEAD
                     # 记录不同类型的chunk
                     if chunk_type == 'next_step':
                         print(f"🚀 POST SSE: Next step generated")
@@ -459,13 +454,6 @@ async def stream_diagnosis_chat(
                         print(f"🚀 POST SSE: Thinking status: {status}")
                         sys.stdout.flush()
                         logger.info(f"POST SSE thinking: {status}")
-=======
-                    if chunk_type == 'token':
-                        token_preview = chunk.get('token', '')[:10]
-                        print(f"🚀 POST SSE: Token content: '{token_preview}...'")
-                        sys.stdout.flush()
-                        logger.info(f"POST SSE streaming token: {token_preview}...")
->>>>>>> f940991654d19faf55063af75fb704a4278907c8
                     else:
                         logger.info(f"POST SSE yielding chunk: {chunk_type}")
                     
@@ -632,7 +620,6 @@ async def test_diagnosis(
         raise HTTPException(
             status_code=500,
             detail=f"测试失败: {str(e)}"
-<<<<<<< HEAD
         )
 
 
@@ -728,6 +715,4 @@ async def process_execution_feedback_stream(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="启动反馈处理失败"
-=======
->>>>>>> f940991654d19faf55063af75fb704a4278907c8
         )

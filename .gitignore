@@ -1,3 +1,4 @@
 frontend/node_modules/.cache/*
 api/__pycache__/*
 bakend/__pycache__/*
+backend/app/api/v1/__pycache__/*

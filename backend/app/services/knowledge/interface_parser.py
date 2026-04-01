@@ -139,14 +139,15 @@ class MarkdownInterfaceParser:
         self.section_patterns = {
             "interface_info": r"##\s*接口信息",
             "description": r"##\s*(?:功能描述|接口描述)",
-            "path_params": r"###\s*路径参数",
-            "query_params": r"###\s*查询参数",
-            "header_params": r"###\s*请求头参数",
-            "body_params": r"###\s*(?:请求体参数|请求参数)",
-            "responses": r"##\s*响应格式",
-            "success_response": r"###\s*成功响应",
-            "error_response": r"###\s*错误响应",
-            "examples": r"##\s*(?:调用示例|使用示例)"
+            "path_params": r"\*\*路径参数\*\*",
+            "query_params": r"\*\*查询参数\*\*",
+            "header_params": r"\*\*请求头参数\*\*",
+            "body_params": r"\*\*请求体\*\*",
+            "responses": r"##\s*响应(?:格式|示例)",
+            "success_response": r"\*\*响应示例\*\*",
+            "error_response": r"\*\*错误响应\*\*",
+            "examples": r"\*\*(?:请求示例|调用示例|使用示例)\*\*",
+            "api_method": r"###\s*(GET|POST|PUT|DELETE|PATCH)\s*`([^`]+)`"
         }
         
         self.info_patterns = {
@@ -156,27 +157,247 @@ class MarkdownInterfaceParser:
             "auth": r"[\*\-]\s*\*\*认证方式\*\*\s*[:：]\s*(.+)"
         }
     
-    def parse(self, markdown_content: str) -> InterfaceSpec:
-        """解析Markdown接口文档"""
+    def parse(self, markdown_content: str) -> List[InterfaceSpec]:
+        """解析Markdown接口文档，返回多个接口规范"""
         lines = markdown_content.split('\n')
         
-        # 提取接口名称（第一个一级标题）
-        interface_name = self._extract_interface_name(lines)
+        # 查找所有API接口定义
+        api_interfaces = self._extract_api_interfaces(lines)
         
-        # 分段解析
+        if api_interfaces:
+            return api_interfaces
+        
+        # 如果没有找到API接口定义，按照原方式解析单个接口
+        interface_name = self._extract_interface_name(lines)
         sections = self._split_into_sections(lines)
         
-        # 创建接口规范对象
         interface_spec = InterfaceSpec(name=interface_name, description="")
         
-        # 解析各个部分
         self._parse_interface_info(sections.get("interface_info", []), interface_spec)
         self._parse_description(sections.get("description", []), interface_spec)
         self._parse_parameters(sections, interface_spec)
         self._parse_responses(sections, interface_spec)
         self._parse_examples(sections.get("examples", []), interface_spec)
         
-        return interface_spec
+        return [interface_spec]
+    
+    def _extract_api_interfaces(self, lines: List[str]) -> List[InterfaceSpec]:
+        """提取API接口定义"""
+        interfaces = []
+        current_interface = None
+        current_lines = []
+        
+        for line in lines:
+            # 检查是否是API方法定义
+            api_match = re.match(self.section_patterns["api_method"], line)
+            if api_match:
+                # 保存上一个接口
+                if current_interface and current_lines:
+                    self._parse_single_interface(current_interface, current_lines)
+                    interfaces.append(current_interface)
+                
+                # 开始新接口
+                method = api_match.group(1).upper()
+                path = api_match.group(2)
+                
+                current_interface = InterfaceSpec(
+                    name=f"{method} {path}",
+                    description="",
+                    path=path,
+                    method=HttpMethod(method)
+                )
+                current_lines = [line]
+            elif current_interface:
+                current_lines.append(line)
+        
+        # 保存最后一个接口
+        if current_interface and current_lines:
+            self._parse_single_interface(current_interface, current_lines)
+            interfaces.append(current_interface)
+        
+        return interfaces
+    
+    def _parse_single_interface(self, interface_spec: InterfaceSpec, lines: List[str]):
+        """解析单个接口的详细信息"""
+        # 提取接口描述
+        interface_spec.description = self._extract_interface_description(lines)
+        
+        # 分段解析
+        sections = self._split_interface_sections(lines)
+        
+        # 解析参数
+        self._parse_interface_parameters(sections, interface_spec)
+        
+        # 解析响应
+        self._parse_interface_responses(sections, interface_spec)
+        
+        # 解析示例
+        self._parse_interface_examples(sections, interface_spec)
+    
+    def _extract_interface_description(self, lines: List[str]) -> str:
+        """提取接口描述"""
+        description_lines = []
+        skip_first_line = True
+        
+        for line in lines:
+            line = line.strip()
+            if skip_first_line and line.startswith('###'):
+                skip_first_line = False
+                continue
+            
+            if line and not line.startswith('#') and not line.startswith('**') and not line.startswith('|'):
+                if '```' not in line:
+                    description_lines.append(line)
+            elif line.startswith('**') or line.startswith('|'):
+                break
+        
+        return ' '.join(description_lines[:3])  # 取前3行作为描述
+    
+    def _split_interface_sections(self, lines: List[str]) -> Dict[str, List[str]]:
+        """分割单个接口的各个部分"""
+        sections = {}
+        current_section = None
+        current_lines = []
+        
+        for line in lines:
+            # 检查是否是新的部分
+            new_section = None
+            for section_name, pattern in self.section_patterns.items():
+                if section_name != "api_method" and re.search(pattern, line):
+                    new_section = section_name
+                    break
+            
+            if new_section:
+                if current_section:
+                    sections[current_section] = current_lines
+                
+                current_section = new_section
+                current_lines = [line]
+            else:
+                current_lines.append(line)
+        
+        if current_section:
+            sections[current_section] = current_lines
+        
+        return sections
+    
+    def _parse_interface_parameters(self, sections: Dict[str, List[str]], spec: InterfaceSpec):
+        """解析接口参数"""
+        # 解析路径参数
+        if "path_params" in sections:
+            spec.parameters["path"] = self._parse_parameter_table(sections["path_params"])
+        
+        # 解析查询参数
+        if "query_params" in sections:
+            spec.parameters["query"] = self._parse_parameter_table(sections["query_params"])
+        
+        # 解析请求体参数
+        if "body_params" in sections:
+            spec.parameters["body"] = self._parse_body_parameters(sections["body_params"])
+    
+    def _parse_body_parameters(self, lines: List[str]) -> List[Parameter]:
+        """解析请求体参数"""
+        # 先尝试解析表格格式
+        table_params = self._parse_parameter_table(lines)
+        if table_params:
+            return table_params
+        
+        # 如果没有表格，尝试从JSON示例中提取
+        json_content = self._extract_json_from_lines(lines)
+        if json_content:
+            try:
+                json_data = json.loads(json_content)
+                return self._extract_params_from_json(json_data)
+            except json.JSONDecodeError:
+                pass
+        
+        return []
+    
+    def _extract_params_from_json(self, json_data: Dict[str, Any], prefix: str = "") -> List[Parameter]:
+        """从JSON数据中提取参数"""
+        parameters = []
+        
+        for key, value in json_data.items():
+            param_name = f"{prefix}.{key}" if prefix else key
+            param_type = self._infer_type_from_value(value)
+            
+            param = Parameter(
+                name=param_name,
+                type=param_type,
+                required=True,  # 从示例中提取的参数默认为必需
+                description=f"参数 {param_name}",
+                example=str(value) if not isinstance(value, (dict, list)) else ""
+            )
+            
+            parameters.append(param)
+            
+            # 如果是嵌套对象，递归处理
+            if isinstance(value, dict):
+                nested_params = self._extract_params_from_json(value, param_name)
+                parameters.extend(nested_params)
+        
+        return parameters
+    
+    def _infer_type_from_value(self, value: Any) -> ParameterType:
+        """从值推断参数类型"""
+        if isinstance(value, str):
+            return ParameterType.STRING
+        elif isinstance(value, int):
+            return ParameterType.INTEGER
+        elif isinstance(value, float):
+            return ParameterType.NUMBER
+        elif isinstance(value, bool):
+            return ParameterType.BOOLEAN
+        elif isinstance(value, list):
+            return ParameterType.ARRAY
+        elif isinstance(value, dict):
+            return ParameterType.OBJECT
+        else:
+            return ParameterType.STRING
+    
+    def _parse_interface_responses(self, sections: Dict[str, List[str]], spec: InterfaceSpec):
+        """解析接口响应"""
+        # 查找响应示例
+        response_lines = []
+        for section_name, lines in sections.items():
+            if "response" in section_name or "响应" in section_name:
+                response_lines.extend(lines)
+        
+        if response_lines:
+            json_content = self._extract_json_from_lines(response_lines)
+            if json_content:
+                try:
+                    schema = json.loads(json_content)
+                    response = ResponseSchema(
+                        status_code=200,
+                        description="成功响应",
+                        schema=schema,
+                        examples=[{"example": schema}]
+                    )
+                    spec.responses.append(response)
+                except json.JSONDecodeError:
+                    pass
+    
+    def _parse_interface_examples(self, sections: Dict[str, List[str]], spec: InterfaceSpec):
+        """解析接口示例"""
+        examples = []
+        
+        for section_name, lines in sections.items():
+            if "example" in section_name or "示例" in section_name:
+                # 提取curl示例
+                curl_examples = self._extract_curl_examples(lines)
+                examples.extend(curl_examples)
+                
+                # 提取JSON示例
+                json_content = self._extract_json_from_lines(lines)
+                if json_content:
+                    examples.append({
+                        "type": "json",
+                        "content": json_content,
+                        "description": "JSON示例"
+                    })
+        
+        spec.examples = examples
     
     def _extract_interface_name(self, lines: List[str]) -> str:
         """提取接口名称"""
@@ -639,7 +860,7 @@ def get_interface_parser() -> MarkdownInterfaceParser:
     return _parser
 
 
-def parse_interface_document(markdown_content: str) -> InterfaceSpec:
+def parse_interface_document(markdown_content: str) -> List[InterfaceSpec]:
     """解析接口文档"""
     parser = get_interface_parser()
     return parser.parse(markdown_content)

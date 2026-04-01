@@ -4,11 +4,14 @@
 """
 from typing import Dict, List, Any, Optional, Union
 import json
-import httpx
 import asyncio
 from urllib.parse import urljoin, urlparse
 from agents.base_agent import BaseAgent, AgentRole, AgentMessage, AgentTask, MessagePriority
 from app.services.execution.execution_engine import get_execution_engine
+from app.services.execution.http_client import EnhancedHttpClient, HttpConfig, HttpRequest, AuthType
+from app.services.execution.parameter_generator import get_parameter_generator
+from app.services.execution.response_processor import get_response_processor
+from app.services.knowledge.interface_parser import get_interface_parser, parse_interface_document
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -25,7 +28,11 @@ class ExecutionAgent(BaseAgent):
             description="专业的接口调用和执行专家"
         )
         self.execution_engine = None
-        self.interface_configs = {}
+        self.http_client = None
+        self.parameter_generator = get_parameter_generator()
+        self.response_processor = get_response_processor()
+        self.interface_parser = get_interface_parser()
+        self.interface_specs = {}  # 缓存解析的接口规范
         self.default_timeout = 30
         self.max_retries = 3
         
@@ -37,6 +44,19 @@ class ExecutionAgent(BaseAgent):
         # 注册任务处理器
         self.register_task_processor("call_interface", self._call_interface_task)
         self.register_task_processor("execute_command", self._execute_command_task)
+    
+    async def _ensure_http_client(self):
+        """确保 HTTP 客户端存在"""
+        if self.http_client is None:
+            config = HttpConfig(
+                base_url="http://localhost:8080/api/v1",
+                timeout=self.default_timeout,
+                max_retries=self.max_retries,
+                auth_type=AuthType.BEARER,
+                auth_credentials={"token": "test_token"}
+            )
+            self.http_client = EnhancedHttpClient(config)
+            logger.info("HTTP client initialized", base_url=config.base_url)
     
     async def process_message(self, message: AgentMessage) -> AgentMessage:
         """处理消息"""
@@ -240,26 +260,71 @@ class ExecutionAgent(BaseAgent):
     ) -> Dict[str, Any]:
         """调用HTTP接口"""
         try:
+            await self._ensure_http_client()
+            
+            # 获取接口规范
             interface_spec = await self._get_interface_spec(interface_name)
             if not interface_spec:
                 return {
                     "status": "failed",
-                    "error": f"未找到接口配置: {interface_name}",
+                    "error": f"未找到接口规范: {interface_name}",
                     "interface_name": interface_name
                 }
             
-            parameters = await self._auto_generate_parameters(
-                interface_spec, 
-                action_info.get("parameters", {}),
-                context
+            # 生成请求参数
+            param_result = self.parameter_generator.generate_parameters(
+                interface_spec=interface_spec,
+                context=context,
+                user_provided=action_info.get("parameters", {})
             )
             
-            request_config = await self._build_request_config(interface_spec, parameters)
+            if not param_result.is_complete():
+                logger.warning("Missing required parameters", 
+                             interface=interface_name,
+                             missing=param_result.missing_required)
+                if param_result.missing_required:
+                    return {
+                        "status": "failed",
+                        "error": f"缺少必需参数: {', '.join(param_result.missing_required)}",
+                        "interface_name": interface_name,
+                        "missing_parameters": param_result.missing_required
+                    }
             
-            async with httpx.AsyncClient(timeout=httpx.Timeout(self.default_timeout)) as client:
-                response = await client.request(**request_config)
-                result = await self._process_response(response, interface_spec, interface_name)
-                return result
+            # 构建 HTTP 请求
+            http_request = await self._build_http_request(interface_spec, param_result.parameters)
+            
+            # 发送请求
+            http_response = await self.http_client.request(http_request)
+            
+            # 处理响应
+            processed_response = self.response_processor.process_response(
+                http_response=http_response,
+                interface_spec=interface_spec,
+                context=context
+            )
+            
+            # 返回结果
+            result = {
+                "status": "success" if processed_response.success else "failed",
+                "interface_name": interface_name,
+                "http_status": http_response.status_code,
+                "response_time_ms": http_response.elapsed_ms,
+                "extracted_data": processed_response.extracted_data.to_dict(),
+                "message": processed_response.message,
+                "confidence": processed_response.confidence,
+                "parameter_confidence": param_result.confidence,
+                "warnings": processed_response.warnings + param_result.warnings
+            }
+            
+            if not processed_response.success:
+                result["error"] = processed_response.message
+            
+            logger.info("Interface call completed",
+                       interface=interface_name,
+                       status=result["status"],
+                       response_time=http_response.elapsed_ms)
+            
+            return result
                 
         except Exception as e:
             logger.error("Interface call failed", interface_name=interface_name, error=str(e))
@@ -327,169 +392,131 @@ class ExecutionAgent(BaseAgent):
     
     async def _get_interface_spec(self, interface_name: str) -> Optional[Dict[str, Any]]:
         """获取接口规范"""
-        if interface_name in self.interface_configs:
-            return self.interface_configs[interface_name]
+        # 先从缓存中获取
+        if interface_name in self.interface_specs:
+            return self.interface_specs[interface_name]
         
-        # 模拟接口规范
+        # 尝试从知识库加载接口文档
+        try:
+            # 这里应该调用知识智能体来获取接口文档
+            # 目前使用模拟数据
+            mock_interface_spec = await self._create_mock_interface_spec(interface_name)
+            if mock_interface_spec:
+                self.interface_specs[interface_name] = mock_interface_spec
+                return mock_interface_spec
+        except Exception as e:
+            logger.error("Failed to load interface spec", interface_name=interface_name, error=str(e))
+        
+        return None
+    
+    async def _create_mock_interface_spec(self, interface_name: str) -> Optional[Dict[str, Any]]:
+        """创建模拟接口规范"""
+        # 基于接口名称创建模拟规范
         mock_specs = {
             "网络连通性测试": {
                 "name": "网络连通性测试",
-                "path": "/api/v1/network/connectivity/test",
+                "path": "/connectivity/ping",
                 "method": "POST",
                 "parameters": {
                     "body": [
-                        {"name": "testType", "type": "string", "required": True, "default": "ping"},
-                        {"name": "targets", "type": "array", "required": True},
-                        {"name": "timeout", "type": "integer", "required": False, "default": 5}
+                        {"name": "target", "type": "string", "required": True, "description": "目标IP地址"},
+                        {"name": "count", "type": "integer", "required": False, "default": 5, "description": "ping次数"},
+                        {"name": "timeout", "type": "integer", "required": False, "default": 3, "description": "超时时间"}
+                    ]
+                }
+            },
+            "端口状态查询": {
+                "name": "端口状态查询",
+                "path": "/devices/{device_id}/ports",
+                "method": "GET",
+                "parameters": {
+                    "path": [
+                        {"name": "device_id", "type": "string", "required": True, "description": "设备ID"}
+                    ],
+                    "query": [
+                        {"name": "status", "type": "string", "required": False, "description": "端口状态过滤"}
+                    ]
+                }
+            },
+            "端口配置": {
+                "name": "端口配置",
+                "path": "/devices/{device_id}/ports/{port_id}/config",
+                "method": "PUT",
+                "parameters": {
+                    "path": [
+                        {"name": "device_id", "type": "string", "required": True, "description": "设备ID"},
+                        {"name": "port_id", "type": "string", "required": True, "description": "端口ID"}
+                    ],
+                    "body": [
+                        {"name": "admin_status", "type": "string", "required": False, "description": "管理状态"}
+                    ]
+                }
+            },
+            "设备状态查询": {
+                "name": "设备状态查询",
+                "path": "/devices/{device_id}/status",
+                "method": "GET",
+                "parameters": {
+                    "path": [
+                        {"name": "device_id", "type": "string", "required": True, "description": "设备ID"}
+                    ]
+                }
+            },
+            "IP地址查询": {
+                "name": "IP地址查询",
+                "path": "/ip-management/ip-address/{ip_address}",
+                "method": "GET",
+                "parameters": {
+                    "path": [
+                        {"name": "ip_address", "type": "string", "required": True, "description": "IP地址"}
                     ]
                 }
             }
         }
         
-        spec = mock_specs.get(interface_name)
-        if spec:
-            self.interface_configs[interface_name] = spec
-        
-        return spec
+        return mock_specs.get(interface_name)
     
-    async def _auto_generate_parameters(
-        self, 
-        interface_spec: Dict[str, Any], 
-        provided_params: Dict[str, Any],
-        context: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """自动生成参数"""
-        parameters = provided_params.copy()
-        
-        for param_type in ["path", "query", "body"]:
-            param_list = interface_spec.get("parameters", {}).get(param_type, [])
-            
-            for param in param_list:
-                param_name = param["name"]
-                param_type_str = param["type"]
-                required = param["required"]
-                
-                if param_name not in parameters:
-                    if required:
-                        value = await self._extract_from_context(param_name, param_type_str, context)
-                        if value is not None:
-                            parameters[param_name] = value
-                        elif "default" in param:
-                            parameters[param_name] = param["default"]
-                        else:
-                            parameters[param_name] = self._generate_default_value(param_name, param_type_str)
-                    elif "default" in param:
-                        parameters[param_name] = param["default"]
-        
-        return parameters
-    
-    async def _extract_from_context(self, param_name: str, param_type: str, context: Dict[str, Any]) -> Any:
-        """从上下文提取参数"""
-        mappings = {
-            "targets": lambda ctx: ctx.get("test_targets", ["192.168.1.1", "192.168.1.100"]),
-            "testType": lambda ctx: "ping",
-            "timeout": lambda ctx: 5
-        }
-        
-        if param_name in mappings:
-            return mappings[param_name](context)
-        
-        return context.get(param_name)
-    
-    def _generate_default_value(self, param_name: str, param_type: str) -> Any:
-        """生成默认值"""
-        if param_type == "string":
-            return "default_value"
-        elif param_type == "integer":
-            return 30 if "timeout" in param_name.lower() else 1
-        elif param_type == "boolean":
-            return True
-        elif param_type == "array":
-            return ["192.168.1.1"] if "target" in param_name.lower() else []
-        else:
-            return None
-    
-    async def _build_request_config(self, interface_spec: Dict[str, Any], parameters: Dict[str, Any]) -> Dict[str, Any]:
-        """构建请求配置"""
+    async def _build_http_request(self, interface_spec: Dict[str, Any], parameters: Dict[str, Any]) -> HttpRequest:
+        """构建 HTTP 请求"""
         method = interface_spec.get("method", "GET")
         path = interface_spec.get("path", "")
         
-        config = {
-            "method": method,
-            "url": f"http://localhost:8080{path}",
-            "headers": {
-                "Content-Type": "application/json",
-                "Authorization": "Bearer test_token"
-            }
-        }
+        # 处理路径参数
+        path_params = interface_spec.get("parameters", {}).get("path", [])
+        for param in path_params:
+            param_name = param["name"]
+            if param_name in parameters:
+                path = path.replace(f"{{{param_name}}}", str(parameters[param_name]))
         
-        body_params = interface_spec.get("parameters", {}).get("body", [])
-        if body_params and method.upper() in ["POST", "PUT", "PATCH"]:
-            body_data = {}
-            for param in body_params:
+        # 处理查询参数
+        query_params = {}
+        query_param_specs = interface_spec.get("parameters", {}).get("query", [])
+        for param in query_param_specs:
+            param_name = param["name"]
+            if param_name in parameters:
+                query_params[param_name] = parameters[param_name]
+        
+        # 处理请求体参数
+        json_data = None
+        body_param_specs = interface_spec.get("parameters", {}).get("body", [])
+        if body_param_specs:
+            json_data = {}
+            for param in body_param_specs:
                 param_name = param["name"]
                 if param_name in parameters:
-                    body_data[param_name] = parameters[param_name]
-            if body_data:
-                config["json"] = body_data
+                    json_data[param_name] = parameters[param_name]
         
-        return config
+        # 创建请求对象
+        request = HttpRequest(
+            method=method,
+            url=path,
+            params=query_params if query_params else None,
+            json_data=json_data
+        )
+        
+        return request
     
-    async def _process_response(self, response: httpx.Response, interface_spec: Dict[str, Any], interface_name: str) -> Dict[str, Any]:
-        """处理响应结果"""
-        if response.status_code >= 400:
-            return {
-                "status": "failed",
-                "http_status": response.status_code,
-                "error": f"HTTP错误: {response.status_code}",
-                "interface_name": interface_name
-            }
-        
-        try:
-            response_data = response.json()
-        except:
-            response_data = {"raw_content": response.text}
-        
-        if isinstance(response_data, dict):
-            business_code = response_data.get("code", response.status_code)
-            if business_code != 200:
-                return {
-                    "status": "failed",
-                    "http_status": response.status_code,
-                    "business_code": business_code,
-                    "error": response_data.get("message", "业务错误"),
-                    "interface_name": interface_name
-                }
-        
-        extracted_data = await self._extract_key_data(response_data, interface_spec)
-        
-        return {
-            "status": "success",
-            "http_status": response.status_code,
-            "response_data": response_data,
-            "extracted_data": extracted_data,
-            "interface_name": interface_name
-        }
-    
-    async def _extract_key_data(self, response_data: Dict[str, Any], interface_spec: Dict[str, Any]) -> Dict[str, Any]:
-        """提取关键数据"""
-        extracted = {}
-        interface_name = interface_spec.get("name", "")
-        
-        if "连通性测试" in interface_name:
-            data = response_data.get("data", {})
-            extracted["success_count"] = data.get("successCount", 0)
-            extracted["failure_count"] = data.get("failureCount", 0)
-            extracted["test_summary"] = [
-                {
-                    "target": result.get("target"),
-                    "status": result.get("status"),
-                    "packet_loss": result.get("packetLoss", 100)
-                }
-                for result in data.get("results", [])
-            ]
-        
-        return extracted
+
     
     # 任务处理器实现
     async def _call_interface_task(self, task: AgentTask) -> Dict[str, Any]:
