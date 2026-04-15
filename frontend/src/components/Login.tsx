@@ -15,9 +15,21 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
   const handleSubmit = async (values: LoginRequest) => {
     setLoading(true);
     try {
+      console.log('📤 提交登录请求:', values);
       const response = await authService.login(values);
-      onLogin(response.user);
+      console.log('🔑 登录响应:', response);
+      
+      if (response && response.user) {
+        console.log('👤 用户信息:', response.user);
+        message.success('登录成功！');
+        console.log('🎆 调用 onLogin 回调...');
+        onLogin(response.user);
+      } else {
+        console.error('❌ 登录响应中缺少用户信息:', response);
+        message.error('登录响应格式错误');
+      }
     } catch (error: any) {
+      console.error('❌ 登录失败:', error);
       const errorMessage = error.response?.data?.detail || error.response?.data?.message || '登录失败，请检查用户名和密码';
       message.error(errorMessage);
     } finally {

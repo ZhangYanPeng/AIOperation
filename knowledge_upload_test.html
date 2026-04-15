@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>知识库文档上传测试</title>
+    <style>
+        body {
+            font-family: 'Microsoft YaHei', sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        .upload-area {
+            border: 2px dashed #d9d9d9;
+            border-radius: 6px;
+            padding: 40px;
+            text-align: center;
+            background: #fafafa;
+            margin: 20px 0;
+        }
+        .upload-area:hover {
+            border-color: #40a9ff;
+        }
+        .btn {
+            background: #1890ff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 10px;
+        }
+        .btn:hover {
+            background: #40a9ff;
+        }
+        .btn:disabled {
+            background: #d9d9d9;
+            cursor: not-allowed;
+        }
+        .log {
+            background: #f6f6f6;
+            border: 1px solid #d9d9d9;
+            border-radius: 4px;
+            padding: 15px;
+            margin-top: 20px;
+            max-height: 400px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 12px;
+        }
+        .success { color: #52c41a; }
+        .error { color: #ff4d4f; }
+        .info { color: #1890ff; }
+        .warning { color: #fa8c16; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🧪 知识库文档上传功能测试</h1>
+        
+        <div class="upload-area" id="uploadArea">
+            <p>📁 将Markdown文件拖拽到此处，或点击选择文件</p>
+            <input type="file" id="fileInput" accept=".md,.markdown" style="display: none;">
+            <button class="btn" onclick="document.getElementById('fileInput').click()">选择文件</button>
+        </div>
+        
+        <div>
+            <button class="btn" id="testBtn" onclick="testUpload()">测试上传</button>
+            <button class="btn" onclick="testAPI()">测试API连接</button>
+            <button class="btn" onclick="clearLog()">清空日志</button>
+        </div>
+        
+        <div id="log" class="log"></div>
+    </div>
+
+    <script>
+        const log = document.getElementById('log');
+        const fileInput = document.getElementById('fileInput');
+        const uploadArea = document.getElementById('uploadArea');
+        
+        let selectedFile = null;
+        const API_BASE = 'http://localhost:8000/api/v1';
+        
+        function addLog(message, type = 'info') {
+            const timestamp = new Date().toLocaleTimeString();
+            const div = document.createElement('div');
+            div.className = type;
+            div.textContent = `[${timestamp}] ${message}`;
+            log.appendChild(div);
+            log.scrollTop = log.scrollHeight;
+        }
+        
+        function clearLog() {
+            log.innerHTML = '';
+        }
+        
+        // 文件选择处理
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                selectedFile = file;
+                addLog(`📄 已选择文件: ${file.name} (${(file.size/1024).toFixed(1)}KB)`, 'info');
+            }
+        });
+        
+        // 拖拽上传
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.style.borderColor = '#40a9ff';
+        });
+        
+        uploadArea.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            uploadArea.style.borderColor = '#d9d9d9';
+        });
+        
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.style.borderColor = '#d9d9d9';
+            
+            const files = e.dataTransfer.files;
+            if (files.length > 0) {
+                selectedFile = files[0];
+                addLog(`📄 已拖拽文件: ${selectedFile.name} (${(selectedFile.size/1024).toFixed(1)}KB)`, 'info');
+            }
+        });
+        
+        // 获取访问令牌
+        async function getToken() {
+            try {
+                // 尝试注册默认用户
+                await fetch(`${API_BASE}/auth/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        username: 'admin',
+                        password: 'admin123',
+                        email: 'admin@example.com',
+                        full_name: 'Administrator'
+                    })
+                });
+                
+                // 登录获取token
+                const response = await fetch(`${API_BASE}/auth/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        username: 'admin',
+                        password: 'admin123'
+                    })
+                });
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    localStorage.setItem('access_token', data.access_token);
+                    addLog('✅ 自动登录成功', 'success');
+                    return data.access_token;
+                } else {
+                    throw new Error('登录失败');
+                }
+            } catch (error) {
+                addLog(`❌ 认证失败: ${error.message}`, 'error');
+                return null;
+            }
+        }
+        
+        // 测试API连接
+        async function testAPI() {
+            addLog('🔍 测试API连接...', 'info');
+            
+            try {
+                const response = await fetch(`${API_BASE}/health`);
+                if (response.ok) {
+                    const data = await response.json();
+                    addLog('✅ API健康检查通过', 'success');
+                    addLog(`📊 服务状态: ${data.status}`, 'info');
+                } else {
+                    addLog(`❌ API健康检查失败: ${response.status}`, 'error');
+                }
+            } catch (error) {
+                addLog(`❌ API连接失败: ${error.message}`, 'error');
+                addLog('💡 请确保后端服务正在运行在 http://localhost:8000', 'warning');
+            }
+        }
+        
+        // 测试上传
+        async function testUpload() {
+            if (!selectedFile) {
+                addLog('⚠️ 请先选择一个文件', 'warning');
+                return;
+            }
+            
+            const testBtn = document.getElementById('testBtn');
+            testBtn.disabled = true;
+            testBtn.textContent = '上传中...';
+            
+            try {
+                addLog('🚀 开始上传测试...', 'info');
+                
+                // 获取访问令牌
+                const token = await getToken();
+                if (!token) {
+                    throw new Error('无法获取访问令牌');
+                }
+                
+                // 创建FormData
+                const formData = new FormData();
+                formData.append('file', selectedFile);
+                formData.append('category', 'interfaces');
+                formData.append('description', '通过测试页面上传的文档');
+                
+                addLog(`📤 上传文件: ${selectedFile.name}`, 'info');
+                
+                // 上传文件
+                const response = await fetch(`${API_BASE}/knowledge/documents/upload`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    },
+                    body: formData
+                });
+                
+                addLog(`📊 响应状态: ${response.status} ${response.statusText}`, 'info');
+                
+                const responseText = await response.text();
+                addLog(`📄 响应内容: ${responseText}`, 'info');
+                
+                if (response.ok) {
+                    addLog('✅ 文件上传成功！', 'success');
+                    try {
+                        const result = JSON.parse(responseText);
+                        if (result.data && result.data.document_id) {
+                            addLog(`📋 文档ID: ${result.data.document_id}`, 'success');
+                        }
+                    } catch (e) {
+                        // 响应不是JSON格式，但上传成功了
+                    }
+                } else {
+                    addLog(`❌ 上传失败: ${response.status}`, 'error');
+                }
+                
+            } catch (error) {
+                addLog(`❌ 上传出错: ${error.message}`, 'error');
+            } finally {
+                testBtn.disabled = false;
+                testBtn.textContent = '测试上传';
+            }
+        }
+        
+        // 页面加载时自动测试API
+        window.addEventListener('load', () => {
+            addLog('🌟 知识库上传测试工具已加载', 'info');
+            testAPI();
+        });
+    </script>
+</body>
+</html>

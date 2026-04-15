@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>登录测试页面</title>
+    <style>
+        body { font-family: 'Microsoft YaHei', sans-serif; padding: 20px; }
+        .container { max-width: 600px; margin: 0 auto; }
+        .form-group { margin: 15px 0; }
+        label { display: block; margin-bottom: 5px; }
+        input { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; }
+        button { background: #1890ff; color: white; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; }
+        button:hover { background: #40a9ff; }
+        .log { background: #f6f6f6; border: 1px solid #d9d9d9; border-radius: 4px; padding: 15px; margin-top: 20px; max-height: 400px; overflow-y: auto; }
+        .success { color: #52c41a; }
+        .error { color: #ff4d4f; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔐 登录流程测试</h1>
+        
+        <form id="loginForm">
+            <div class="form-group">
+                <label for="username">用户名：</label>
+                <input type="text" id="username" value="admin" required>
+            </div>
+            <div class="form-group">
+                <label for="password">密码：</label>
+                <input type="password" id="password" value="admin123" required>
+            </div>
+            <button type="submit">登录测试</button>
+        </form>
+        
+        <div id="log" class="log"></div>
+    </div>
+
+    <script>
+        const log = document.getElementById('log');
+        const API_BASE = 'http://localhost:8000/api/v1';
+        
+        function addLog(message, type = 'info') {
+            const timestamp = new Date().toLocaleTimeString();
+            const div = document.createElement('div');
+            div.className = type;
+            div.textContent = `[${timestamp}] ${message}`;
+            log.appendChild(div);
+            log.scrollTop = log.scrollHeight;
+        }
+        
+        async function testLogin(username, password) {
+            try {
+                addLog('🚀 开始登录测试...', 'info');
+                
+                // 1. 调用登录API
+                const loginResponse = await fetch(`${API_BASE}/auth/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+                
+                addLog(`📊 登录响应状态: ${loginResponse.status}`, 'info');
+                
+                if (loginResponse.ok) {
+                    const loginData = await loginResponse.json();
+                    addLog('✅ 登录API调用成功', 'success');
+                    addLog(`🔑 获得Token: ${loginData.access_token}`, 'info');
+                    addLog(`👤 用户信息: ${JSON.stringify(loginData.user, null, 2)}`, 'info');
+                    
+                    // 保存token到localStorage
+                    localStorage.setItem('access_token', loginData.access_token);
+                    addLog('💾 Token已保存到localStorage', 'success');
+                    
+                    // 2. 测试获取当前用户信息
+                    addLog('🔍 测试获取当前用户信息...', 'info');
+                    const meResponse = await fetch(`${API_BASE}/auth/me`, {
+                        headers: { 'Authorization': `Bearer ${loginData.access_token}` }
+                    });
+                    
+                    if (meResponse.ok) {
+                        const userData = await meResponse.json();
+                        addLog('✅ 用户信息获取成功', 'success');
+                        addLog(`📋 用户数据: ${JSON.stringify(userData, null, 2)}`, 'info');
+                        
+                        // 模拟前端状态更新
+                        addLog('🔄 模拟前端状态更新...', 'info');
+                        addLog('✅ 登录流程完成！用户应该会跳转到主页', 'success');
+                        
+                        // 检查前端应用
+                        addLog('🌐 前端应用应该在: http://localhost:3000', 'info');
+                        addLog('💡 请在浏览器中访问前端应用测试登录', 'info');
+                        
+                    } else {
+                        addLog(`❌ 用户信息获取失败: ${meResponse.status}`, 'error');
+                    }
+                    
+                } else {
+                    const errorData = await loginResponse.text();
+                    addLog(`❌ 登录失败: ${errorData}`, 'error');
+                }
+                
+            } catch (error) {
+                addLog(`❌ 请求出错: ${error.message}`, 'error');
+            }
+        }
+        
+        document.getElementById('loginForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            testLogin(username, password);
+        });
+        
+        // 页面加载时检查API状态
+        window.addEventListener('load', async () => {
+            addLog('🌟 登录测试工具已加载', 'info');
+            
+            try {
+                const response = await fetch(`${API_BASE}/health`);
+                if (response.ok) {
+                    addLog('✅ 后端API连接正常', 'success');
+                } else {
+                    addLog('⚠️ 后端API响应异常', 'error');
+                }
+            } catch (error) {
+                addLog('❌ 无法连接后端API', 'error');
+            }
+        });
+    </script>
+</body>
+</html>

@@ -5,7 +5,7 @@ import uuid
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc
+from sqlalchemy import select, desc, func
 from sqlalchemy.orm import selectinload
 from app.models.database import (
     DiagnosisSession, SessionMessage, ExecutionStep, 
@@ -17,16 +17,18 @@ from app.models.schemas.diagnosis import (
     DiagnosisSessionDetail, ExecutionStepResponse
 )
 from app.core.logging import get_logger
+from app.services.cache.smart_cache import get_smart_cache_manager, cache_with_compression, get_or_cache
 from agents.coordinator import get_agent_coordinator
 
 logger = get_logger(__name__)
 
 
 class DiagnosisService:
-    """诊断服务"""
+    """诊断服务（增强缓存版）"""
     
     def __init__(self):
         self.coordinator = get_agent_coordinator()
+        self.cache_manager = get_smart_cache_manager()
     
     async def create_session(
         self,
@@ -57,7 +59,15 @@ class DiagnosisService:
         session_id: str,
         user_id: str
     ) -> Optional[DiagnosisSessionResponse]:
-        """获取诊断会话"""
+        """获取诊断会话（带缓存）"""
+        cache_key = f"diagnosis:session:{session_id}:{user_id}"
+        
+        # 尝试从缓存获取
+        cached_session = await self.cache_manager.get_with_stats(cache_key, "diagnosis")
+        if cached_session:
+            return DiagnosisSessionResponse(**cached_session)
+        
+        # 从数据库获取
         stmt = select(DiagnosisSession).where(
             DiagnosisSession.id == uuid.UUID(session_id),
             DiagnosisSession.user_id == uuid.UUID(user_id)
@@ -66,7 +76,15 @@ class DiagnosisService:
         session = result.scalar_one_or_none()
         
         if session:
-            return DiagnosisSessionResponse.from_orm(session)
+            session_response = DiagnosisSessionResponse.from_orm(session)
+            # 缓存结果（短期缓存，因为会话状态可能变化）
+            await self.cache_manager.set_with_compression(
+                cache_key, 
+                session_response.dict(), 
+                expire=300,  # 5分钟缓存
+                category="diagnosis"
+            )
+            return session_response
         return None
     
     async def get_session_detail(
@@ -149,6 +167,20 @@ class DiagnosisService:
         
         return session_responses, total
     
+    async def invalidate_session_cache(self, session_id: str, user_id: str):
+        """失效会话相关缓存"""
+        cache_keys = [
+            f"diagnosis:session:{session_id}:{user_id}",
+            f"diagnosis:detail:{session_id}:{user_id}",
+            f"diagnosis:messages:{session_id}"
+        ]
+        
+        for key in cache_keys:
+            try:
+                await self.cache_manager.cache.delete(key)
+            except Exception as e:
+                logger.warning(f"Failed to invalidate cache key {key}: {e}")
+    
     async def add_message(
         self,
         db: AsyncSession,
@@ -176,6 +208,9 @@ class DiagnosisService:
         db.add(message)
         await db.commit()
         await db.refresh(message)
+        
+        # 失效相关缓存
+        await self.invalidate_session_cache(session_id, user_id)
         
         return SessionMessageResponse.from_orm(message)
     
@@ -286,7 +321,6 @@ class DiagnosisService:
         context: Optional[Dict[str, Any]] = None
     ):
         """处理流式诊断"""
-<<<<<<< HEAD
         # 检查是否为执行结果反馈
         is_execution_result = context and context.get('is_execution_result', False)
         
@@ -318,15 +352,6 @@ class DiagnosisService:
                 context=context
             ):
                 yield chunk
-=======
-        async for chunk in self.coordinator.stream_process_user_message(
-            session_id=session_id,
-            user_message=user_message,
-            message_type="diagnosis_request",
-            context=context
-        ):
-            yield chunk
->>>>>>> f940991654d19faf55063af75fb704a4278907c8
     
     async def process_feedback(
         self,
